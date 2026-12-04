@@ -289,3 +289,71 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(404, denied.status_code)
                         self.assertNotIn(review.message_id, denied.text)
                         self.assertEqual(2, len(checks))
+
+    async def test_native_pdf_upload_replays_chunks_and_exposes_only_completed_session_files(self):
+        import base64
+        import hashlib
+
+        from jiuwenswarm.server.runtime.session.contract_review_chat_source import open_native_upload
+
+        pdf = b"%PDF-1.7\n" + (b"contract payment clause\n" * 500)
+        digest = hashlib.sha256(pdf).hexdigest()
+        filename = f"review-{digest}.pdf"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sessions = root / "sessions"
+            for sid in ("original", "other"):
+                (sessions / sid).mkdir(parents=True)
+            metadata = {"user_id": "alice", "project_id": "bridge"}
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            path = "/api/v1/contract-review/uploads"
+            chat_path = "/api/v1/chat/completions"
+            with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                           "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token"}), \
+                    patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=sessions), \
+                    patch("jiuwenswarm.server.runtime.session.lifecycle.get_agent_sessions_dir", return_value=sessions), \
+                    patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", return_value=metadata):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    def chunk(start, data):
+                        return {"fileRef": digest, "offset": start, "size": len(pdf),
+                                "data": base64.b64encode(data).decode("ascii")}
+
+                    first = chunk(0, pdf[:200])
+                    no_token = {name: value for name, value in headers.items() if name != "x-jiuwen-gateway-internal"}
+                    self.assertEqual(403, (await client.post(path, headers=no_token, json=first)).status_code)
+                    wrong_actor = dict(headers, **{"x-user-id": "bob"})
+                    self.assertEqual(404, (await client.post(path, headers=wrong_actor, json=first)).status_code)
+                    self.assertFalse((sessions / "original" / "uploads").exists())
+                    gap = await client.post(path, headers=headers, json=chunk(200, pdf[200:]))
+                    self.assertEqual(409, gap.status_code)
+                    for _ in range(2):
+                        response = await client.post(path, headers=headers, json=first)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual({"fileRef": digest, "offset": 200, "complete": False}, response.json()["data"])
+                    changed = await client.post(path, headers=headers, json=chunk(0, b"!" + pdf[1:200]))
+                    self.assertEqual(409, changed.status_code)
+                    data = {"query": "核对付款", "contract_review": {"submissionKey": "submit-a", "files": [
+                        {"fileRef": digest, "filename": filename, "role": "contract"},
+                    ]}}
+                    unfinished = await client.post(chat_path, headers=headers, json=data)
+                    self.assertEqual(409, unfinished.status_code, unfinished.text)
+                    self.assertEqual("UPLOAD_NOT_READY", unfinished.json()["error"]["code"])
+                    for _ in range(2):
+                        response = await client.post(path, headers=headers, json=chunk(200, pdf[200:]))
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual({"fileRef": digest, "offset": len(pdf), "complete": True, "filename": filename},
+                                         response.json()["data"])
+                    other = dict(headers, **{"x-session-id": "other"})
+                    denied = await client.post(chat_path, headers=other, json=data)
+                    self.assertEqual(409, denied.status_code)
+                    accepted = await client.post(chat_path, headers=headers, json=data)
+                    self.assertEqual(202, accepted.status_code, accepted.text)
+                    retry = await client.post(chat_path, headers=headers, json=data)
+                    self.assertEqual(accepted.json()["data"]["messageId"], retry.json()["data"]["messageId"])
+                recorded = ContractReviewCommandStore(root / "contract_review_commands.sqlite").claim(now=10, lease_seconds=5)
+                self.assertEqual("核对付款", recorded.message["content"])
+                stream = await open_native_upload(recorded, digest)
+                self.assertEqual(pdf, b"".join([part async for part in stream]))
