@@ -1430,11 +1430,17 @@ async def _runtime_contract_review_retry(
                 if code not in _NATIVE_REVIEW_RETRY_CONFLICT_CODES:
                     code = "RETRY_CONFLICT"
                 return respond({"code": code}, 409)
-            receipt = _native_review_execution_body(result)
-            if receipt == 404:
-                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
-            if receipt == 400:
-                return respond({"code": "INVALID_REQUEST"}, 400)
+            if status not in (200, 201):
+                outcome = _native_review_execution_body(result)
+                if outcome == 404:
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                if outcome == 400:
+                    return respond({"code": "INVALID_REQUEST"}, 400)
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            try:
+                receipt = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
+            except (ValueError, RecursionError):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
             if not isinstance(receipt, dict):
                 return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
             attempt = receipt.get("attempt")
