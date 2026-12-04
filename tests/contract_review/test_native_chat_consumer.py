@@ -243,3 +243,35 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 async with app.router.lifespan_context(app):
                     await asyncio.sleep(0.6)
                     self.assertEqual(recovered, snapshot("original"))
+
+                    # A report can be committed after its roster import and while nobody is in the chat.
+                    plans["p1"]["confirmation"]["reports"] = [
+                        {"revision": 1, "digest": "c" * 64, "private": "must-not-be-stored"},
+                    ]
+                    plans["p3"]["confirmation"]["reports"] = [{"revision": 1, "digest": "d" * 64}]
+                    async with asyncio.timeout(4):
+                        while len(snapshot("original")["cards"]) == len(recovered["cards"]):
+                            await asyncio.sleep(0.02)
+
+                published = snapshot("original")
+                matching = [card for card in published["cards"] if card["payload"].get("runId") == "run-1"]
+                self.assertEqual(1, len(matching))
+                self.assertEqual("run-1:report:1", matching[0]["entity_id"])
+                self.assertEqual({
+                    "type": "report", "messageId": plans["p1"]["confirmation"]["messageId"],
+                    "planId": "p1", "planRev": 2, "runId": "run-1", "revision": 1, "digest": "c" * 64,
+                }, matching[0]["payload"])
+                self.assertFalse(any(card["payload"].get("type") == "report" for card in snapshot("other")["cards"]))
+
+                # Replaying the same committed fact after another restart leaves one card and one feed event.
+                async with app.router.lifespan_context(app):
+                    await asyncio.sleep(0.75)
+                    self.assertEqual(published, snapshot("original"))
+                    async with original_client(transport=httpx.ASGITransport(app=app), base_url="http://host") as client:
+                        visible = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, visible.status_code, visible.text)
+                        cards = visible.json()["data"]["cards"]
+                        self.assertEqual(matching, [card for card in cards if card["payload"].get("type") == "report"])
+                        self.assertNotIn("must-not-be-stored", visible.text)
+                        unauthorized.add("p1")
+                        self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
