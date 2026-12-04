@@ -39,6 +39,7 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.attempts` | `GET /api/v1/contract-review/commands/{messageId}/execution/attempts` | 以 `runId` 和 `memberId` 查询成员的活动尝试和已采集尝试。 |
 | `contract_review.steps` 与 `contract_review.step` | `GET /api/v1/contract-review/commands/{messageId}/execution/{steps 或 step}` | 按同一批次、成员和尝试读取已验证步骤前缀。列表可用 `after` 分页，详情按 `seq` 读取和重查授权。 |
 | `contract_review.evidence` | `GET /api/v1/contract-review/commands/{messageId}/execution/evidence` | 按原会话、批次、成员、尝试、步骤序号及准确的 `ref` 查询引用页，返回材料标识、版本、页码与该页文本。 |
+| `contract_review.report` | `GET /api/v1/contract-review/commands/{messageId}/execution/report` | 以 `runId` 和 `revision` 打开原会话中已落库的报告修订，返回委托重点、署名意见以及仍有授权的条款引文和位置。 |
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
 
@@ -70,7 +71,7 @@ Java 在确认事务内记录来源会话和批次。宿主后台从同一事务
 
 Java 仅向带有效来源绑定的确认回执提供已提交的报告引用。每个引用包含报告修订及摘要。宿主后台重新校验来源会话，分页检查已经导入的批次。确认批次的所有必审交付通过验收并由 Java 生成报告后，宿主按「批次、报告修订」将引用写入原会话的卡片和事件序列。同一修订的重试复用已经提交的卡片。若同一修订返回不同摘要，保留原记录并停止展示该引用，直到来源与持久记录重新一致。
 
-原会话快照返回当前报告引用前，复核消息、项目、批次、确认计划修订和摘要。客户端显示由 Agent-Hub 发布的报告及修订。切换会话或撤销读取权后，客户端清除卡片。报告正文和意见的原生下钻、按水位订阅增量事件仍待接入。
+原会话快照返回当前报告引用前，复核消息、项目、批次、确认计划修订和摘要。客户端显示由 Agent-Hub 发布的报告及修订。切换会话或撤销读取权后，客户端清除卡片。用户展开报告后，宿主比对原会话的持久化卡片和 Java 确认回执，再请求该修订的正文。Java 在同一读快照中复核来源消息、当前项目权限和全部意见引用的材料授权，核对引文确实位于对应版本和页码。任一引用授权失效时拒绝正文读取。客户端展现原委托重点和各专家署名意见，按材料编号、版本和页码展示核验引文。有未裁决的冲突时显示「复核中」。关闭报告、切换会话或正文复核被拒绝后清除正文。增量事件订阅仍待接入。
 
 ## 验证入口
 
