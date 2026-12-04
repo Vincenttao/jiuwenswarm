@@ -158,6 +158,20 @@
       "cancel": "取消",
       "error": "未能保存调整，请重试。"
     },
+    "supplement": {
+      "title": "补件请求",
+      "expert": "会审专家：{{specialty}} · {{expert}}",
+      "role": "材料角色：{{role}}",
+      "scope": "批次 {{runId}} · 第 {{attempt}} 次尝试 · 请求 {{requestId}}",
+      "reply": "回复补件请求",
+      "attachment": "此 PDF 将作为附件提交，不替换合同正文。",
+      "chooseFile": "选择补件 PDF",
+      "invalidFiles": "请选择一个有效的 PDF，文件不超过 32 MiB。",
+      "send": "提交补件",
+      "sending": "正在提交补件…",
+      "submitted": "补件已提交",
+      "receiptUnknown": "未确认补件是否提交成功。请对同一补件请求使用相同的 PDF 重试。"
+    },
     "submission": {
       "chooseFiles": "选择会审 PDF",
       "fileHint": "请选择 1 至 8 个 PDF（每个最多 32 MiB），并在聊天输入框中填写会审要求。",
