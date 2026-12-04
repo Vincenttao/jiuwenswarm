@@ -1025,7 +1025,7 @@ def _native_review_execution_scope(
         evidence_ref = (material_id, version, page)
         # Java checks this exact reference and reads the page in one step-scoped snapshot.
         path += f"/evidence?ref={quote(ref, safe='')}"
-    return run_id, member_id, seq, path, evidence_ref
+    return run_id, member_id, seq, path, evidence_ref, None
 
 
 def _native_review_execution_body(result: Any) -> dict[str, Any] | int:
