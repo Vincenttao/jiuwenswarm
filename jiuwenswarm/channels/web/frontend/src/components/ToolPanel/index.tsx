@@ -582,6 +582,13 @@ export function ToolPanel({
   if (panelExpanded && mode !== 'auto_harness') {
     const isTeam = mode === 'team';
     const testId = isTeam ? 'tool-panel-expanded-team' : 'tool-panel-expanded-single-agent';
+    const expandedSubagents = (
+      <SubagentExpandedPanel
+        sessionId={resolvedSessionId}
+        selectedSubagentId={singleAgentPanelSelectedSubagentId ?? null}
+        onSelectSubagent={setSingleAgentPanelSelectedSubagentId}
+      />
+    );
 
     return (
       <div
