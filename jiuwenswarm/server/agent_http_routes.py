@@ -1586,9 +1586,7 @@ async def _runtime_contract_review_plan(
             current = _native_review_receipt_plan(plan)
             if current is None or current[0] != plan_id or not min_rev <= current[1] <= _NATIVE_REVIEW_MAX_REV:
                 return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-            digest = plan.get("digest")
-            if (not isinstance(digest, str) or len(digest) != 64
-                    or any(char not in "0123456789abcdef" for char in digest)):
+            if not _native_review_plan_digest(plan):
                 return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
             await recheck_native_source(command)
         # The confirmation proof is host-only; the snapshot publishes its allowlisted projection.
