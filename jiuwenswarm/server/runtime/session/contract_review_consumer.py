@@ -75,7 +75,9 @@ async def _poll(client: httpx.AsyncClient, host_id: str, signing_key: bytes) -> 
                             continue
                         store = await asyncio.to_thread(ContractReviewCommandStore, queue)
                         runner = NativeIntakeRunner(store, client, authorizer, open_native_upload)
-                        await runner.run_once(finish_forbidden=True, host_id=host_id)
+                        # Bound the whole attempt, not just each individual HTTP operation.
+                        async with asyncio.timeout(55):
+                            await runner.run_once(finish_forbidden=True, host_id=host_id)
                 except Exception as exc:
                     # Leave the lease to expire. Retrying uses the same durable message ID.
                     logger.warning("Native review attempt deferred (%s)", type(exc).__name__)
