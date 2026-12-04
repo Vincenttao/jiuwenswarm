@@ -26,6 +26,11 @@
 #ifndef BuildSetupBaseName
   #define BuildSetupBaseName MyAppName + "-setup-" + MyAppVersion
 #endif
+; Electron 产物目录（相对项目根）。默认 dist；本地 Gateway wheel 覆盖构建由
+; build-electron-exe.ps1 经 /DElectronDistSubdir=... 传入独立子目录。
+#ifndef ElectronDistSubdir
+  #define ElectronDistSubdir "dist"
+#endif
 #define MyAppPublisher "openJiuwen"
 #define MyAppURL "https://openjiuwen.com"
 ; 项目根目录 = 脚本所在目录（scripts）的上一级。ISCC 不折叠 "..\"，相对路径会
