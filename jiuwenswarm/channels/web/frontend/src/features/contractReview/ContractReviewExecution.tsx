@@ -218,6 +218,9 @@ function MemberTrace({ scope, request, onDenied }: ExecutionActions & { scope: M
               </option>
             ))}
           </select>
+          {current?.startedAt && (
+            <p className="text-text-muted"><time dateTime={current.startedAt}>{current.startedAt}</time></p>
+          )}
           {attemptScope && <StepTrace key={attemptScope.attempt} scope={attemptScope} request={request} onDenied={onDenied} />}
         </>
       )}
