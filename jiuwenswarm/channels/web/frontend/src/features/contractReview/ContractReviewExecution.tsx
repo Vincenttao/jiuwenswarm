@@ -45,7 +45,7 @@ function useExecutionView<T>(load: Loader<T>, onDenied: () => void) {
     };
   }, [load, onDenied]);
 
-  return { ...(state?.load === load ? state : { busy: true, failed: false }), inFlight };
+  return { ...(state?.load === load ? state : { view: undefined, busy: true, failed: false }), inFlight };
 }
 
 function ViewNotice({ failed }: { failed: boolean }) {
