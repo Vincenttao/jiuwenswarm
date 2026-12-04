@@ -405,7 +405,7 @@ async def _runtime_contract_review(
     host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
     if not host_id:
         return fail(503, "CONTRACT_REVIEW_DISABLED", "Native contract review is not enabled")
-    if is_stream:
+    if isinstance(sink, UnaryHTTPSink) and agent_request.params.get("is_stream"):
         return fail(400, "UNSUPPORTED", "Streaming contract review submissions are unsupported")
 
     from jiuwenswarm.common import utils
