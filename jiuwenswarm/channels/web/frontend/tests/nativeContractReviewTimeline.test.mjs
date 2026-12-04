@@ -350,8 +350,8 @@ test('the native member area opens the correct expert when two batches use the s
     assert.ok(memberArea);
     const row = (memberId) => [...memberArea.querySelectorAll('[data-testid="team-area-member-item"]')]
       .find((button) => button.dataset.variant === memberId);
-    const first = JSON.stringify(['run-12', 'member-12']);
-    const second = JSON.stringify(['run-23', 'member-23']);
+    const first = 'run-12:member-12';
+    const second = 'run-23:member-23';
     assert.ok(row('review-coordinator'));
     assert.equal(row(first), undefined);
     ready = true;

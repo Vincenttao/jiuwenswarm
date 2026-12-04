@@ -113,7 +113,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
             plans = {}
             unauthorized = set()
             read_latest = set()
-            for index, session in enumerate(("original", "original", "other", "original"), start=1):
+            for index, session in enumerate(("original", "original", "other", "original", "original"), start=1):
                 command = store.submit("desktop", "alice", session, f"key-{index}", "intake",
                                        {"content": "核对计量", "files": []}, {"project": "bridge"})
                 lease = store.claim(now=10, lease_seconds=5)
@@ -130,6 +130,8 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 }
                 plans[draft["planId"]] = dict(draft, rev=2, digest="b" * 64, runId=confirmation["runId"],
                                                confirmation=confirmation) if index != 4 else draft
+                if index == 5:
+                    plans[draft["planId"]]["project"] = "unrelated"
             projected = ContractReviewProjectionStore(path)
 
             def upstream(request):
