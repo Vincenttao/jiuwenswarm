@@ -1,4 +1,18 @@
 {
+  "contractReview": {
+    "title": "合同会审",
+    "open": "查看会审方案",
+    "instruction": "原始指令",
+    "specialists": "会审专家",
+    "unassigned": "未选定",
+    "page": "第 {{page}} 页",
+    "confirm": "确认并启动会审",
+    "accepted": "会审已启动，运行 ID：{{runId}}",
+    "missingSpecialist": "有必需的专家尚未选定，无法确认方案。",
+    "invalidPlan": "当前会审方案无法确认。",
+    "conflict": "会审方案已变更。请重新打开此会话并查看最新方案。",
+    "error": "无法完成会审请求，请重试。"
+  },
   "pluginReplacement": {
     "title": "插件已存在",
     "message": "本地已存在插件 {{id}}（版本 {{localVersion}}）。是否使用广场版本 {{hubVersion}} 替换？本地修改将被覆盖。",
