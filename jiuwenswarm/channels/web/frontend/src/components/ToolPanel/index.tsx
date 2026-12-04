@@ -199,6 +199,10 @@ export function ToolPanel({
   const artifactsCount = useSessionArtifactsCount();
   const sessionAssetCount = useSessionAssetsStore(selectSessionAssets(activeSessionId)).length;
   const subagentCount = useSubagentStore(state => Object.keys(state.runtimes[resolvedSessionId]?.subagentsById ?? {}).length);
+  const reviewRoster = useContractReviewRoster(resolvedSessionId);
+  const hasReviewMembers = isConnected && mode !== 'auto_harness' && reviewRoster.length > 0;
+  const hasSingleAgentMembers = subagentCount > 0 || hasReviewMembers;
+  const singleAgentMembersLabel = t(subagentCount > 0 ? 'subagent.title' : 'contractReview.roster.title');
   const subagentRuntime = useSubagentStore(state => state.runtimes[resolvedSessionId]);
   const subagentList = selectSubagents(subagentRuntime);
   const subagentTasks = useMemo(
