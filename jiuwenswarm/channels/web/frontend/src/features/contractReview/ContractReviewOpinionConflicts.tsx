@@ -196,6 +196,16 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     setWrite({ kind: 'idle' });
   }, [request]);
 
+  // The base on screen no longer exists: retire the reply, the staged decision and the draft,
+  // and wait for a deliberate reload instead of silently moving to a newer revision.
+  function invalidate() {
+    setHalted(true);
+    setRead({ kind: 'stale' });
+    setChoice(null);
+    setReason('');
+    setWrite({ kind: 'idle' });
+  }
+
   async function load(initial = true) {
     if (busy.current) return;
     const token = generation.current + 1;
@@ -216,15 +226,40 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
         // A denial drops both opinions and stops the loop; another explicit open is required.
         setHalted(true);
         setRead({ kind: 'denied' });
+        setChoice(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
         return;
       }
       const view = readConflicts(value, { messageId, runId, memberId, attempt });
-      setRead(view ? { kind: 'ready', ...view } : { kind: 'unavailable' });
+      if (!view) {
+        setRead({ kind: 'unavailable' });
+        return;
+      }
+      if (!initial) {
+        // A recheck is only evidence for the base the form was read at. A moved revision or a
+        // vanished conflict invalidates what the owner staged, so it is never stored quietly.
+        const base = read.kind === 'ready' ? read.currentRevision : choice?.revision;
+        const staged = choice;
+        const moved = base !== undefined && view.currentRevision !== base;
+        const gone =
+          staged !== null && !view.conflicts.some((conflict) => conflict.digest === staged.digest);
+        if (moved || gone) {
+          // A write already on its way keeps its own payload and receipt; the poll proves nothing.
+          if (busy.current) return;
+          invalidate();
+          return;
+        }
+      }
+      setRead({ kind: 'ready', ...view });
     } catch (error) {
       if (!isCurrent()) return;
       if (accessDenied(error)) {
         setHalted(true);
         setRead({ kind: 'denied' });
+        setChoice(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
         return;
       }
       setRead({ kind: 'unavailable' });
