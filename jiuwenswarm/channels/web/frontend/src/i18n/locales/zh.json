@@ -142,6 +142,18 @@
       "cost": "造价",
       "construction-management": "施工管理"
     },
+    "retry": {
+      "open": "重试第 {{attempt}} 次交付",
+      "close": "取消重试",
+      "hint": "仅对第 {{attempt}} 次交付失败的尝试排队重试，不会重新派发其他尝试。",
+      "reason": "重试原因（必填，最多 4096 字）",
+      "submit": "提交重试",
+      "submitting": "正在提交重试…",
+      "receipt": "重试已排队：第 {{attempt}} 次尝试（原第 {{priorAttempt}} 次交付失败）。",
+      "queuedNote": "这只是排队回执，新的尝试与成员状态以后续成员列表为准。",
+      "failed": "未能确认重试请求是否已登记。请保持原因不变再次提交，服务端会按同一次尝试去重。",
+      "conflict": "该成员的交付状态已变更，本次重试未通过校验。请等待成员状态刷新后重新打开重试。"
+    },
     "unassigned": "未选定",
     "page": "第 {{page}} 页",
     "confirm": "确认会审方案",
