@@ -252,7 +252,7 @@ class NativeSupplementRunner:
         token = await self._authorize(command)
         ticket = await self._request(
             "POST", f"{project_path}/upload-tickets", token,
-            payload={"action": "supplement", "member": request.member_id, "requestId": command.message_id},
+            payload={"action": "supplement", "member": request.member_id, "request_id": command.message_id},
         )
         ticket.raise_for_status()
         if ticket.status_code not in (200, 201):
