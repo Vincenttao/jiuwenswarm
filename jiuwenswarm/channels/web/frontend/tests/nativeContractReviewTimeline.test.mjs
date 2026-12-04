@@ -507,6 +507,44 @@ test('a delayed command snapshot cannot undo a newer event in the same view', as
   } finally { await view.close(); }
 });
 
+test('a snapshot requested before invalidation cannot reveal the old view', async () => {
+  const previousTag = 'a'.repeat(64);
+  const currentTag = 'b'.repeat(64);
+  const tagged = { ...snapshot, viewTag: previousTag };
+  const newer = { ...planCard, version: 2, sequence: 3, payload: { ...planCard.payload, rev: 3 } };
+  let sendReset;
+  const snapshots = [];
+  let fresh = true;
+  const submitted = 'd'.repeat(32);
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (fresh) { fresh = false; return tagged; }
+      return new Promise((resolve) => snapshots.push(resolve));
+    }
+    if (method === 'contract_review.status') return { messageId: submitted, status: 'plan_ready' };
+    assert.equal(method, 'contract_review.events');
+    if (params.viewTag === currentTag) return new Promise(() => {});
+    return new Promise((resolve) => { sendReset = resolve; });
+  });
+  try {
+    await view.render('original');
+    await waitForNativeReview(() => sendReset);
+    await act(async () => window.dispatchEvent(new window.CustomEvent('contract-review-submitted', {
+      detail: { sessionId: 'original', messageId: submitted },
+    })));
+    await waitForNativeReview(() => snapshots.length === 1);
+    await act(async () => sendReset({
+      after: 2, nextSequence: 2, highSequence: 3, viewTag: currentTag, resetRequired: true, events: [],
+    }));
+    assert.equal(view.container.textContent, '');
+    await act(async () => snapshots[0](tagged));
+    assert.equal(view.container.textContent, '');
+    await waitForNativeReview(() => snapshots.length === 2);
+    await act(async () => snapshots[1]({ ...tagged, highSequence: 3, viewTag: currentTag, cards: [newer] }));
+    assert.match(view.container.textContent, /第 3 版/);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
