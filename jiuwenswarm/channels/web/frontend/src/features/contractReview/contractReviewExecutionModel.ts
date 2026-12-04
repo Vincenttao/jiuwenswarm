@@ -16,7 +16,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 const accessCodes = new Set([
-  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'UNAUTHORIZED', 'AUTH_REQUIRED',
+  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'ACCESS_DENIED', 'UNAUTHORIZED', 'AUTH_REQUIRED',
   'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED', 'CONTEXT_CHANGED', 'WS_DISCONNECTED', 'WS_NOT_READY',
 ]);
 
