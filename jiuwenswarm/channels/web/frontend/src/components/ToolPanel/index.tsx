@@ -849,14 +849,15 @@ export function ToolPanel({
         </CollapsibleSection>
       ),
     },
-    !isTeam && subagentCount > 0 && {
+    !isTeam && hasSingleAgentMembers && {
       key: 'subagents',
       testId: 'tool-panel-subagents-pane',
       render: () => (
         <CollapsibleSection
-          title={t('subagent.title')}
+          title={singleAgentMembersLabel}
           icon={<img src={teamIcon} width={16} height={16} aria-hidden="true" />}
-          childCount={subagentTasks.length}
+          childCount={subagentTasks.length || reviewRoster.length}
+          maxCollapsedCount={subagentTasks.length ? 4 : reviewRoster.length}
           maxCollapsedCount={4}
           onExpand={() => {
             setSingleAgentPanelSelectedSubagentId(null);
