@@ -1,0 +1,48 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import verify_gateway_adapter_bundle as bundle
+
+
+def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync():
+    source = (Path(__file__).resolve().parents[2] / "scripts/build-electron-exe.ps1").read_text(encoding="utf-8-sig")
+    assert "[string]$GatewayWheelPath" in source
+    assert '"-GatewayWheelPath requires -Test and a fresh backend."' in source
+    sync = source.index("uv sync --locked --extra dev --extra cua")
+    override = source.index("uv pip install", sync)
+    freeze = source.index("uv run --no-sync pyinstaller", override)
+    verify = source.index("verify_gateway_adapter_bundle.py", freeze)
+    assert sync < override < freeze < verify
+    assert "--no-deps" in source[override:freeze]
+    assert "--require-native-contract-review" in source[verify:]
+    assert "UV_PROJECT_ENVIRONMENT" in source
+
+
+def test_gateway_bundle_probes_native_routes_without_a_logged_in_peer(monkeypatch):
+    seen = set()
+
+    async def dispatch(channel, *, method, outbound, request_id, **kwargs):
+        seen.add(method)
+        assert not getattr(outbound, "verified_user_id", None)
+        await channel.send_response(outbound, request_id, ok=False, code="FORBIDDEN")
+
+    monkeypatch.setattr(bundle, "import_module", lambda name: SimpleNamespace(dispatch_web_request=dispatch))
+    bundle.verify_native_contract_review_gateway()
+
+    assert {
+        "contract_review.upload", "contract_review.snapshot", "contract_review.confirm",
+        "contract_review.refresh", "contract_review.graph", "contract_review.retry",
+        "contract_review.opinion_conflicts", "contract_review.resolve_opinion",
+    } <= seen
+
+
+def test_gateway_bundle_rejects_a_frozen_gateway_missing_a_native_route(monkeypatch):
+    async def dispatch(channel, *, method, outbound, request_id, **kwargs):
+        code = "METHOD_NOT_FOUND" if method == "contract_review.refresh" else "FORBIDDEN"
+        await channel.send_response(outbound, request_id, ok=False, code=code)
+
+    monkeypatch.setattr(bundle, "import_module", lambda name: SimpleNamespace(dispatch_web_request=dispatch))
+    with pytest.raises(RuntimeError, match=r"contract_review\.refresh"):
+        bundle.verify_native_contract_review_gateway()
