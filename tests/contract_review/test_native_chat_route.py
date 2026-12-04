@@ -109,6 +109,15 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual("no-store", ready.headers.get("cache-control"))
                     self.assertEqual({"messageId": message.message_id, "status": "plan_ready", "plan": plan},
                                      ready.json()["data"])
+                    failed = record.submit("desktop", "alice", "original", "second", "intake",
+                                           {"content": "核对另一份", "files": []}, {"project": "bridge"})
+                    taken = record.claim(now=12, lease_seconds=5)
+                    self.assertTrue(record.complete(failed.message_id, taken.lease_token,
+                                                   {"code": "PDF_PAGE_NO_TEXT", "page": 2,
+                                                    "detail": "private data"}, now=13))
+                    finished = await client.get(f"/api/v1/contract-review/commands/{failed.message_id}", headers=headers)
+                    self.assertEqual({"messageId": failed.message_id, "status": "failed",
+                                      "error": {"code": "PDF_PAGE_NO_TEXT", "page": 2}}, finished.json()["data"])
                     unrelated = dict(headers, **{"x-session-id": "another"})
                     self.assertEqual(404, (await client.get(path, headers=unrelated)).status_code)
                     self.assertEqual(404, (await client.get(path, headers=dict(headers, **{"x-user-id": "bob"}))).status_code)
