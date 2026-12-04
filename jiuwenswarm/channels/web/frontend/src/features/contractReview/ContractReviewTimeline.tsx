@@ -173,15 +173,27 @@ function readReportRef(entityId: unknown, payload: Record<string, unknown>): Rep
   return entityId === id ? { id, messageId, planId, planRev, runId, revision, digest } : null;
 }
 
-function readSupplementRef(id: unknown, payload: Record<string, unknown>) {
+function readSupplementScope(payload: Record<string, unknown>) {
   const { messageId, planId, planRev, runId, memberId, attempt, requestId, role } = payload;
   if (
-    typeof id !== 'string' || id.length !== 75 || !/^supplement-[0-9a-f]{64}$/.test(id) ||
     !nonBlank(messageId) || !nonBlank(planId) || !positiveInt32(planRev) ||
     !nonBlank(runId) || !nonBlank(memberId) || !positiveInt32(attempt) || !nonBlank(requestId) ||
     !isReviewMaterialRole(role)
   ) return null;
-  return { id, messageId, planId, planRev, runId, memberId, attempt, requestId, role };
+  return { messageId, planId, planRev, runId, memberId, attempt, requestId, role };
+}
+
+function readSupplementRef(id: unknown, payload: Record<string, unknown>) {
+  if (typeof id !== 'string' || id.length !== 75 || !/^supplement-[0-9a-f]{64}$/.test(id)) return null;
+  const scope = readSupplementScope(payload);
+  return scope && { id, ...scope };
+}
+
+function readSupplementDecisionRef(payload: Record<string, unknown>) {
+  const scope = readSupplementScope(payload);
+  const { submissionId, materialId, version } = payload;
+  if (!scope || !nonBlank(submissionId) || !nonBlank(materialId) || !positiveInt32(version)) return null;
+  return { ...scope, submissionId, materialId, version };
 }
 
 function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
@@ -189,6 +201,7 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
   const refs = new Map<string, PlanRef>();
   const reportRefs: ReportRef[] = [];
   const supplementRefs: NonNullable<ReturnType<typeof readSupplementRef>>[] = [];
+  const decisionRefs: [string, ReturnType<typeof readSupplementDecisionRef>][] = [];
   if (Array.isArray(snapshot?.cards)) {
     for (const value of snapshot.cards) {
       const card = record(value);
@@ -202,6 +215,13 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
       if (payload.type === 'supplement-request') {
         const supplement = readSupplementRef(card.entity_id, payload);
         if (supplement) supplementRefs.push(supplement);
+        continue;
+      }
+      if (payload.type === 'supplement-decision') {
+        const id = card.entity_id;
+        if (typeof id === 'string' && id.length === 84 && /^supplement-decision-[0-9a-f]{64}$/.test(id)) {
+          decisionRefs.push([id, readSupplementDecisionRef(payload)]);
+        }
         continue;
       }
       const { messageId, planId, rev } = payload;
@@ -256,28 +276,49 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
     if (runs.has(JSON.stringify([messageId, planId, runId])) && !reports.has(id)) reports.set(id, report);
   }
 
-  const supplements = new Map<string, SupplementCard | null>();
-  for (const { id, messageId, planId, planRev, runId, memberId, attempt, requestId, role } of supplementRefs) {
+  function supplementExpert({ messageId, planId, planRev, runId, memberId }: NonNullable<ReturnType<typeof readSupplementScope>>) {
     const plan = refs.get(messageId);
     const expert = experts.get(JSON.stringify([runId, memberId]));
-    if (!plan || plan.planId !== planId || planRev < plan.rev ||
-        !expert || expert.messageId !== messageId || expert.planId !== planId) continue;
+    return plan?.planId === planId && planRev >= plan.rev && expert?.messageId === messageId && expert.planId === planId
+      ? expert : null;
+  }
+
+  const supplements = new Map<string, SupplementCard | null>();
+  for (const ref of supplementRefs) {
+    const { id, planRev, attempt, requestId, role } = ref;
+    const expert = supplementExpert(ref);
+    if (!expert) continue;
     const key = JSON.stringify([id, expert.key, planRev, attempt, requestId, role]);
     const previous = supplements.get(id);
     if (previous === undefined) {
-      supplements.set(id, {
-        id, key, messageId, planId, planRev, runId, attempt, requestId, role,
-        specialty: expert.specialty, expert: expert.expert,
-      });
+      supplements.set(id, { ...ref, key, specialty: expert.specialty, expert: expert.expert });
     } else if (previous?.key !== key) {
       // One opaque ID must not refer to two different assignments or requests.
       supplements.set(id, null);
+    }
+  }
+
+  const decisions = new Map<string, SupplementDecisionCard | null>();
+  for (const [id, ref] of decisionRefs) {
+    const expert = ref && supplementExpert(ref);
+    if (!ref || !expert) {
+      decisions.set(id, null);
+      continue;
+    }
+    const { planRev, attempt, requestId, role, submissionId, materialId, version } = ref;
+    const key = JSON.stringify([id, expert.key, planRev, attempt, requestId, role, submissionId, materialId, version]);
+    const previous = decisions.get(id);
+    if (previous === undefined) {
+      decisions.set(id, { ...ref, id, key, specialty: expert.specialty, expert: expert.expert });
+    } else if (previous?.key !== key) {
+      decisions.set(id, null);
     }
   }
   return {
     cards: [...refs.values()],
     reports: [...reports.values()],
     supplements: [...supplements.values()].flatMap((card) => card ? [card] : []),
+    decisions,
     coordinator,
     experts: roster,
   };
