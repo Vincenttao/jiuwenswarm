@@ -739,6 +739,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         sessionId={sessionId}
         request={view.requestSupplement}
         canReply={view.canReply}
+        canShowReceipt={view.canShowSupplementReceipt}
       />
     </section>
   );
