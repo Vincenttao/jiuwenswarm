@@ -555,8 +555,12 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
 
   function beginEdit(action: EditAction, specialty: string) {
     if (busy.current || state.kind !== 'open' || edit) return;
+    const member = action === 'add' && state.plan.pendingDecisions.has(specialty)
+      ? state.plan.members.find((member) => member.specialty === specialty)
+      : undefined;
+    const expert = member?.selectedExpert && member.candidates.includes(member.selectedExpert) ? member.selectedExpert : '';
     setState({ ...state, failed: undefined });
-    setEdit({ action, specialty, expert: '', reason: '' });
+    setEdit({ action, specialty, expert, reason: '' });
   }
 
   async function saveEdit() {
