@@ -645,7 +645,7 @@ export function ToolPanel({
               if (tab === 'artifacts' && count > 0) return 'artifacts';
               if (tab === 'browser') return showBrowserTab ? 'browser' : 'planning';
               if (isTeam) return tab === 'review' && !review ? 'planning' : tab;
-              if (tab === 'subagents' && subagentCount > 0) return 'subagents';
+              if (tab === 'subagents' && hasSingleAgentMembers) return 'subagents';
               if (tab === 'review' && review) return 'review';
               return 'planning';
             }}
