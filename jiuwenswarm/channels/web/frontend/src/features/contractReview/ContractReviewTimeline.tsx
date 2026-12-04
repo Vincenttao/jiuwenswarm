@@ -157,7 +157,7 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
   const { messageId, planId, rev } = card;
   const plan = state.kind === 'open' || state.kind === 'accepted' ? state.plan : null;
   const digest = plan?.digest;
-  const validDigest = typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest);
+  const validDigest = typeof digest === 'string' && digest.length === 64 && /^[0-9a-f]{64}$/.test(digest);
   const missingSpecialist = plan && (!plan.members.length || plan.members.some(
     (member) => member.requiredByPolicy && !member.selectedExpert,
   ));
