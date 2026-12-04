@@ -938,7 +938,12 @@ if (-not $FrontendOnly) {
     }
     if (Test-Truthy $BundleUv) {
         Write-Host "  Bundling uv runtime into backend..." -ForegroundColor Gray
-        $UvExePath = Resolve-UvRuntimeDir -ProjectRoot $ProjectRoot
+        if ($GatewayWheelOverride) {
+            # 覆盖构建绑定本次打包所用测试 venv 自带的 uv.exe，与解释器同源。
+            $UvExePath = Join-Path (Split-Path -Parent $VenvPython) "uv.exe"
+        } else {
+            $UvExePath = Resolve-UvRuntimeDir -ProjectRoot $ProjectRoot
+        }
         Copy-UvRuntime -UvExePath $UvExePath -DistDir $BackendDir
     } else {
         Write-Host "  Skipping bundled uv runtime (BUNDLE_UV=$BundleUv)" -ForegroundColor Yellow
