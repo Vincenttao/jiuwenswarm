@@ -31,7 +31,8 @@ export type SupplementRequest = (
   params: Record<string, unknown>,
 ) => Promise<unknown>;
 
-const usageDecision = 'attachment';
+const supplementUsages = ['attachment', 'pending'] as const;
+type SupplementUsage = (typeof supplementUsages)[number];
 
 export function NativeReviewSupplement({ cards, sessionId, request, canReply, canShowReceipt }: {
   cards: SupplementCard[];
@@ -42,6 +43,7 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
 }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
+  const [usage, setUsage] = useState<SupplementUsage>('attachment');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<ReviewPdfErrorCode | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -69,6 +71,7 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
   function choose(card: SupplementCard | null) {
     if (busy.current || (card && (!canReply(card) || submitted.has(card.key)))) return;
     setSelected(card?.key ?? null);
+    setUsage('attachment');
     setFile(null);
     setError(null);
   }
@@ -87,6 +90,7 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
     if (busy.current || submitted.has(card.key) || !isCurrent()) return;
     if (!file || !validReviewPdfSelection([file], 1)) return setError('invalidFiles');
 
+    const usageDecision = usage;
     busy.current = true;
     setSubmitting(true);
     setError(null);
@@ -173,8 +177,23 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
               void submit(card);
             }}
           >
+            <div role="group" aria-label={t('contractReview.supplement.usage')} className="flex flex-wrap gap-2">
+              {supplementUsages.map((choice) => (
+                <Button
+                  key={choice}
+                  size="sm"
+                  variant={usage === choice ? 'primary' : 'secondary'}
+                  aria-pressed={usage === choice}
+                  disabled={submitting}
+                  data-testid={`contract-review-supplement-usage-${choice}`}
+                  onClick={() => { if (!busy.current) setUsage(choice); }}
+                >
+                  {t(choice === 'attachment' ? 'contractReview.supplement.asAttachment' : 'contractReview.supplement.deferUsage')}
+                </Button>
+              ))}
+            </div>
             <p className="text-xs text-text-muted" data-testid="contract-review-supplement-usage">
-              {t('contractReview.supplement.attachment')}
+              {t(`contractReview.supplement.${usage}`)}
             </p>
             <input
               ref={fileInput}
