@@ -232,6 +232,7 @@ def build_http_app(app_services: AppServices) -> FastAPI:
 
     @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}/plan")
     @app.patch(f"{API_PREFIX}/contract-review/commands/{{message_id}}/plan")
+    @app.post(f"{API_PREFIX}/contract-review/commands/{{message_id}}/plan")
     async def contract_review_plan(request: Request, message_id: str) -> JSONResponse:
         ctx = _context_from_runtime(
             app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
