@@ -5872,7 +5872,41 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                           window.dispatchEvent(new CustomEvent('chat-input-sync', { detail: { sessionId, value: '' } }));
                         }
                       }
-                      window.dispatchEvent(new CustomEvent('contract-review-submitted', { detail: { sessionId, messageId } }));
+
+                      if (!chat.getRuntime(sessionId)?.messages.some((message) => message.id === messageId)) {
+                        chat.addMessage(sessionId, {
+                          id: messageId,
+                          role: 'user',
+                          content: instruction,
+                          timestamp: new Date().toISOString(),
+                        });
+                      }
+
+                      try {
+                        const storage = window.localStorage;
+                        const key = `workswarm.contractReview.pending:${sessionId}`;
+                        const raw = storage.getItem(key);
+                        let stored: unknown;
+                        try {
+                          stored = JSON.parse(raw ?? 'null');
+                        } catch {
+                          // Treat a malformed receipt cache as empty.
+                        }
+                        // Match the timeline's 32-receipt window, keeping the latest receipt first in the scan.
+                        const ids = new Set([messageId]);
+                        if (Array.isArray(stored)) {
+                          for (let index = stored.length - 1; index >= 0 && ids.size < 32; index--) {
+                            const id = stored[index];
+                            if (typeof id === 'string' && id.length === 32 && /^[0-9a-f]{32}$/i.test(id)) ids.add(id);
+                          }
+                        }
+                        storage.setItem(key, JSON.stringify([...ids].reverse()));
+                      } catch {
+                        // A storage failure must not prevent live receipt discovery.
+                      }
+                      window.dispatchEvent(
+                        new window.CustomEvent('contract-review-submitted', { detail: { sessionId, messageId } }),
+                      );
                     }}
                   />
                 )}
