@@ -613,8 +613,11 @@ if (-not $FrontendOnly) {
     # 默认 .venv（步骤 5 绑定的 uv 运行时也取自该 venv）。
     if ($GatewayWheelOverride) {
         $env:UV_PROJECT_ENVIRONMENT = $GatewayWheelVenvPath
+        # 覆盖构建的测试 venv 固定用 3.11（与 preflight 一致），避免 3.13 上
+        # PyInstaller 的 distutils hook 与刻意排除的 distutils 冲突。
+        $env:UV_PYTHON = "3.11"
         $UvProjectEnvironmentOverridden = $true
-        Write-Host "[gateway-wheel] Isolated test venv: $GatewayWheelVenvPath" -ForegroundColor Yellow
+        Write-Host "[gateway-wheel] Isolated test venv: $GatewayWheelVenvPath (Python 3.11)" -ForegroundColor Yellow
     }
     uv sync --locked --extra dev --extra cua --python-platform x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
