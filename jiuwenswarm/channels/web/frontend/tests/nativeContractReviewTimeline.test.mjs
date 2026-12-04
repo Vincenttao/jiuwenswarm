@@ -45,7 +45,7 @@ async function mount(request, showMembers = false) {
       await act(async () => root.render(createElement(I18nextProvider, { i18n },
         createElement('div', null,
           createElement(ContractReviewTimeline, { sessionId, connected, request }),
-          showMembers && createElement(ContractReviewMembers, { sessionId })))));
+          showMembers && createElement(ContractReviewMembers, { sessionId, request })))));
     },
     async click(id) {
       const button = container.querySelector(`[data-testid="${id}"]`);
@@ -421,4 +421,78 @@ test('the native ToolPanel exposes the contract review roster for an ordinary ch
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.match(panel, /<ContractReviewMembers\s+sessionId=\{resolvedSessionId\}/);
   assert.match(app, /useContractReviewRoster\(sessionId\)/);
+});
+
+test('opens the native execution graph, navigates expert attempts, and refreshes redacted step evidence', async () => {
+  const binding = { messageId, planId: 'p1', runId: 'run-1', memberId: 'legal-1', specialty: 'legal', expert: 'legal' };
+  const tasks = [{ kind: 'task', entity_id: '["run-1","legal-1"]', sequence: 4, version: 1,
+    payload: { ...binding, state: 'PENDING_DISPATCH' } }];
+  const members = [...snapshot.members, { kind: 'member', entity_id: '["run-1","legal-1"]', sequence: 3, version: 1,
+    payload: binding }];
+  const calls = [];
+  let redacted = false;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') return { ...snapshot, highSequence: 4, members, tasks };
+    calls.push([method, params]);
+    let result;
+    switch (method) {
+      case 'contract_review.graph':
+        result = { planId: 'p1', rev: 2, bodyVersion: 'V1', nodes: [
+          { id: 'C1', kind: 'contract', label: '合同', bodyVersion: 'V1' },
+          { id: 'legal-1', kind: 'member', label: '法务专家', specialty: 'legal', expert: 'legal', state: 'IN_REVIEW', activeAttempt: 2 },
+          { id: 'run-1:report', kind: 'report', label: '报告', outstandingMemberIds: ['legal-1'] },
+        ], edges: [{ from: 'C1', to: 'legal-1' }, { from: 'legal-1', to: 'run-1:report' }] };
+        break;
+      case 'contract_review.attempts':
+        result = { activeAttempt: 2, attempts: [{ attempt: 1, syncState: 'CURRENT' }, { attempt: 2, syncState: 'PENDING' }] };
+        break;
+      case 'contract_review.steps':
+        result = { sourceHighSeq: 1, contiguousSeq: 1, finalSeq: 1, syncState: 'CURRENT',
+          lastSyncedAt: '2026-12-04T00:00:00Z', nextCursor: 1, hasMore: false,
+          events: [{ seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: `读取第 ${params.attempt} 次合同` }] };
+        break;
+      case 'contract_review.step':
+        result = redacted ? { seq: 1, kind: 'tool', redacted: true } : {
+          seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1'],
+        };
+        break;
+      default:
+        assert.fail(`unexpected request ${method}`);
+    }
+    return { messageId, runId: 'run-1', view: result };
+  }, true);
+  try {
+    await view.render('original');
+    const row = [...view.container.querySelectorAll('[data-testid="team-area-member-item"]')]
+      .find((button) => button.dataset.variant === 'run-1:legal-1');
+    assert.ok(row);
+    await act(async () => row.click());
+    await view.click('contract-review-open-graph-run-1');
+    const graph = view.container.querySelector('[data-testid="contract-review-graph"]');
+    assert.ok(graph);
+    assert.match(graph.textContent, /合同/);
+    assert.match(graph.textContent, /报告/);
+    assert.deepEqual(calls[0], ['contract_review.graph', { session_id: 'original', messageId, runId: 'run-1' }]);
+    await view.click('contract-review-graph-member-legal-1');
+    const scope = { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1' };
+    assert.ok(calls.some(([name, value]) => name === 'contract_review.attempts' && value.memberId === scope.memberId));
+    const attempt = view.container.querySelector('[data-testid="contract-review-trace-attempt"]');
+    assert.equal(attempt.value, '2');
+    await act(async () => {
+      attempt.value = '1';
+      attempt.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.ok(calls.some(([name, value]) => name === 'contract_review.steps' && value.attempt === 1));
+    await view.click('contract-review-trace-step-1');
+    const detail = () => view.container.querySelector('[data-testid="contract-review-trace-detail"]');
+    assert.match(detail().textContent, /C1@V1:1/);
+    assert.deepEqual(calls.at(-1), ['contract_review.step', { ...scope, attempt: 1, seq: 1 }]);
+    redacted = true;
+    await view.click('contract-review-trace-step-1');
+    assert.doesNotMatch(detail().textContent, /C1@V1:1|读取原页/);
+    assert.match(detail().textContent, /隐藏|权限/);
+    await view.render('another', false);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-graph"]'), null);
+    assert.equal(detail(), null);
+  } finally { await view.close(); }
 });
