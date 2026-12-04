@@ -1391,6 +1391,38 @@ def _native_review_receipt_plan(receipt: object) -> tuple[str, int] | None:
     return None
 
 
+async def _verify_native_supplement_receipt(command: Any) -> dict[str, str] | int:
+    """Re-read the committed receipt under the original command's source scope."""
+    from urllib.parse import urlencode
+
+    import httpx
+
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import _segment
+    from jiuwenswarm.server.runtime.session.contract_review_supplement_runner import _Supplement, _receipt
+
+    try:
+        supplement = _Supplement.parse(command)
+        request = supplement.request
+        query = urlencode({"attempt": request.attempt, "requestId": request.request_id})
+        path = f"/members/{_segment(request.member_id)}/supplements/receipts/{_segment(command.message_id)}?{query}"
+        result = await _request_native_review_api(command, path)
+        status = result if isinstance(result, int) else result.status_code
+        if status in (401, 403, 404):
+            return 404
+        if isinstance(result, int) or status != 200:
+            return 503
+        current = _receipt(result, supplement.usage)
+        if current != command.receipt:
+            return 503
+        await recheck_native_source(command)
+    except PermissionError:
+        return 404
+    except (OSError, httpx.HTTPError, ValueError, RecursionError):
+        return 503
+    return {"submissionId": current["submissionId"], "usageDecision": current["usageDecision"]}
+
+
 async def _runtime_contract_review_receipt(
     request: Request, agent_request: AgentRequest, message_id: str,
 ) -> JSONResponse:
@@ -1410,6 +1442,16 @@ async def _runtime_contract_review_receipt(
     receipt = command.receipt
     if receipt is None:
         return respond({**payload, "status": "pending"})
+    code = receipt.get("code") if isinstance(receipt, dict) else None
+    if command.branch == "supplement" and not isinstance(code, str):
+        with bind_control_tenant(agent_request):
+            supplement = await _verify_native_supplement_receipt(command)
+        if supplement == 404:
+            return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+        if isinstance(supplement, int):
+            return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+        return respond({**payload, "status": "supplement_received", "supplement": supplement})
+
     plan = _native_review_receipt_plan(receipt)
     if plan is not None:
         plan_id, rev = plan
@@ -1425,8 +1467,10 @@ async def _runtime_contract_review_receipt(
         if verified != 200:
             return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
         return respond({**payload, "status": "plan_ready", "plan": receipt})
-    code = receipt.get("code") if isinstance(receipt, dict) else None
-    if code not in ("FORBIDDEN", "PDF_PAGE_NO_TEXT", "UPSTREAM_REJECTED"):
+    safe_codes = ("FORBIDDEN", "PDF_PAGE_NO_TEXT", "UPSTREAM_REJECTED")
+    if command.branch == "supplement":
+        safe_codes += ("SUPPLEMENT_STALE",)
+    if code not in safe_codes:
         code = "UPSTREAM_REJECTED"
     error = {"code": code}
     if code == "PDF_PAGE_NO_TEXT":
