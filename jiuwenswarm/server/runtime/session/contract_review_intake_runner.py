@@ -67,16 +67,25 @@ class NativeIntakeRunner:
             raise ValueError("Native API receipt must be an object")
         return receipt
 
-    async def run_once(self, *, now: float | None = None, lease_seconds: float = 60) -> bool:
-        """Return whether a receipt was committed; failures leave the lease in place."""
+    async def run_once(
+        self, *, now: float | None = None, lease_seconds: float = 60,
+        finish_forbidden: bool = False,
+    ) -> bool:
+        """Return whether a receipt was committed; retryable failures keep their lease."""
         started = time.monotonic()
         if now is None:
             now = time.time()
         command = self._store.claim(now=now, lease_seconds=lease_seconds, branch="intake")
         if command is None:
             return False
-        token = _required_text(await self._authorizer(command), "source-session signature")
-        receipt = await self._run_intake(command, token)
+        try:
+            token = _required_text(await self._authorizer(command), "source-session signature")
+        except SourceForbidden:
+            if not finish_forbidden:
+                raise
+            receipt = {"code": "FORBIDDEN"}
+        else:
+            receipt = await self._run_intake(command, token)
         assert command.lease_token is not None  # claim always sets the token
         return self._store.complete(
             command.message_id, command.lease_token, receipt,
