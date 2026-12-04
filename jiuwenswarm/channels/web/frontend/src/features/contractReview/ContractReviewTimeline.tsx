@@ -59,15 +59,45 @@ interface ReviewMember extends SpecialtyCandidates {
 interface ReviewPlan {
   rev: number;
   digest: string | null;
+  catalogVersion: string | null;
+  policyVersion: string | null;
   instruction: string;
   members: ReviewMember[];
   additions: SpecialtyCandidates[];
   pendingDecisions: Map<string, ClauseEvidence[]>;
 }
 
+interface SpecialtyExpertChange {
+  specialty: string;
+  beforeExpert: string | null;
+  afterExpert: string | null;
+  addedCandidates: string[];
+  removedCandidates: string[];
+}
+
+interface SelectionChanges {
+  catalogBefore: string | null;
+  catalogAfter: string | null;
+  policyBefore: string | null;
+  policyAfter: string | null;
+  experts: SpecialtyExpertChange[];
+  addedSpecialties: string[];
+  removedSpecialties: string[];
+}
+
+type SelectionBlock = 'stale' | 'revoked';
+
 type CardState =
   | { kind: 'closed' | 'loading' | 'conflict' | 'error' }
-  | { kind: 'open'; plan: ReviewPlan; confirmable: boolean; pending?: 'confirm' | 'revise'; failed?: 'confirm' | 'revise' }
+  | {
+    kind: 'open';
+    plan: ReviewPlan;
+    confirmable: boolean;
+    pending?: 'confirm' | 'revise';
+    failed?: 'confirm' | 'revise';
+    changes?: SelectionChanges;
+  }
+  | { kind: 'blocked'; plan: ReviewPlan; reason: SelectionBlock; refresh: 'idle' | 'pending' | 'failed' }
   | { kind: 'accepted'; plan: ReviewPlan; runId: string };
 
 type EditAction = 'choose' | 'remove' | 'add';
