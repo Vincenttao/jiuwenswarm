@@ -528,6 +528,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     let denied = false;
     let snapshotInFlight = false;
     let snapshotQueued = false;
+    // A reset authorizes a replacement LOAD; a response from an earlier epoch is not evidence.
+    let authorizationEpoch = 0;
     // A reset invalidates the rendered view until an authoritative snapshot replaces the cursor.
     let refetchPending = false;
     let snapshotTimer: number | undefined;
