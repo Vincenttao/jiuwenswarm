@@ -898,6 +898,8 @@ def _native_review_execution_scope(
     for value in (run_id, member_id):
         if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
             raise ValueError("Invalid execution identifier")
+    if kind == "report":
+        return run_id, None, number("revision", 1, _NATIVE_REVIEW_MAX_JAVA_INT), "", None
     path = f"/runs/{run_id}"
     if member_id is None:
         return run_id, None, None, path + "/graph", None
