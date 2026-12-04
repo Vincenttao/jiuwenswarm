@@ -264,6 +264,15 @@ def build_http_app(app_services: AppServices) -> FastAPI:
         )
         return await _runtime_contract_review_retry(request, ctx.request, message_id)
 
+    @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}/opinion-conflicts")
+    @app.post(f"{API_PREFIX}/contract-review/commands/{{message_id}}/opinion-conflicts")
+    async def contract_review_opinion_conflicts(request: Request, message_id: str) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_opinion_conflicts(request, ctx.request, message_id)
+
     @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}/execution/{{kind}}")
     async def contract_review_execution(request: Request, message_id: str, kind: str) -> JSONResponse:
         ctx = _context_from_runtime(
