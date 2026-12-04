@@ -22,7 +22,7 @@
     "page": "Page {{page}}",
     "confirm": "Confirm review plan",
     "accepted": "Review batch confirmed. Run ID: {{runId}}",
-    "missingSpecialist": "A required specialist has not been selected. The plan cannot be confirmed.",
+    "missingSpecialist": "The review plan is missing specialist assignments and cannot be confirmed.",
     "invalidPlan": "This review plan cannot be confirmed.",
     "conflict": "The review plan has changed. Reopen this conversation to see the latest plan.",
     "error": "Could not complete the review request. Please try again.",
