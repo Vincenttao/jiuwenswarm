@@ -188,9 +188,17 @@ async def open_native_upload(command: ContractReviewCommand, file_ref: str) -> A
 
     def read_chunk(offset: int) -> tuple[bytes, int, bool]:
         try:
-            path = utils.get_agent_sessions_dir() / session_id / "uploads" / filename
+            from jiuwenswarm.enterprise import is_enterprise
+
+            sessions = utils.get_agent_sessions_dir()
+            personal = TenantContext.current_tenant_root() is None and not is_enterprise()
+            options = {}
+            if personal:
+                sessions = sessions.parent.resolve(strict=True) / sessions.name
+                options["native_personal"] = True
+            path = sessions / session_id / "uploads" / filename
             result = upload_storage.read_session_upload_chunk(
-                session_id, str(path), offset, upload_storage.UPLOAD_READ_CHUNK_BYTES,
+                session_id, str(path), offset, upload_storage.UPLOAD_READ_CHUNK_BYTES, **options,
             )
             data = base64.b64decode(result["data_base64"], validate=True)
         except PermissionError:
