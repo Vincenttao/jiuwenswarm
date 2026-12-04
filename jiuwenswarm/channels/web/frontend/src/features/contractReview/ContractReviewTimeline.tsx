@@ -1362,13 +1362,17 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
           )}
           {changes.experts.map((changed) => (
             <div key={changed.specialty} data-testid="contract-review-selection-change" data-variant={changed.specialty}>
-              <p>
-                {t('contractReview.selection.expert', {
-                  specialty: specialtyLabel(changed.specialty),
-                  before: changed.beforeExpert ?? t('contractReview.unassigned'),
-                  after: changed.afterExpert ?? t('contractReview.unassigned'),
-                })}
-              </p>
+              {changed.beforeExpert === null && changed.afterExpert === null ? (
+                <p className="font-medium">{specialtyLabel(changed.specialty)}</p>
+              ) : (
+                <p>
+                  {t('contractReview.selection.expert', {
+                    specialty: specialtyLabel(changed.specialty),
+                    before: changed.beforeExpert ?? t('contractReview.unassigned'),
+                    after: changed.afterExpert ?? t('contractReview.unassigned'),
+                  })}
+                </p>
+              )}
               {changed.addedCandidates.length > 0 && (
                 <p>{t('contractReview.selection.candidatesAdded', { candidates: changed.addedCandidates.join(', ') })}</p>
               )}
