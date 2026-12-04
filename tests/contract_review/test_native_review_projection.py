@@ -154,3 +154,42 @@ def test_upgrade_recovers_plan_references_from_receipts_created_before_projectio
         assert [item["entity_id"] for item in snapshot["members"]] == ["review-coordinator"]
         ContractReviewCommandStore(database)
         assert projection.read_review_snapshot(**scope) == snapshot
+
+
+def test_confirmation_import_never_commits_a_partial_roster_or_marker():
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "contract_review_commands.sqlite"
+        scope = {"host_id": "desktop", "session_id": "original", "project_id": "bridge"}
+        commands = ContractReviewCommandStore(database)
+        projection = ContractReviewProjectionStore(database)
+        command = commands.submit("desktop", "alice", "original", "first", "intake",
+                                  {"content": "核对付款", "files": []}, {"project": "bridge"})
+        claim = commands.claim(now=2, lease_seconds=5)
+        draft = {"planId": "plan-1", "intakeId": "intake-1", "rev": 1, "digest": "a" * 64}
+        assert commands.complete(command.message_id, claim.lease_token, draft, now=3)
+        record = commands.read_scoped(database, host_id="desktop", actor_id="alice",
+                                      session_id="original", message_id=command.message_id)
+        members = [{"memberId": "legal-1", "specialty": "legal", "expert": "legal-v1"},
+                   {"memberId": "finance-1", "specialty": "finance", "expert": "finance-v1"}]
+        initial = projection.read_review_snapshot(**scope)
+        with sqlite3.connect(database) as connection:
+            connection.execute("""
+                CREATE TRIGGER fail_second_task BEFORE INSERT ON contract_review_events
+                WHEN new.kind = 'task' AND instr(new.payload, 'finance-1') > 0
+                BEGIN SELECT RAISE(ABORT, 'second task failed'); END
+            """)
+        with pytest.raises(sqlite3.IntegrityError, match="second task failed"):
+            commands.import_native_confirmation(record, "run-1", members)
+        assert projection.read_review_snapshot(**scope) == initial
+        assert commands.read_imported_runs(database, host_id="desktop", actor_id="alice", session_id="original") == {}
+        with sqlite3.connect(database) as connection:
+            connection.execute("DROP TRIGGER fail_second_task")
+        assert commands.import_native_confirmation(record, "run-1", members)
+        applied = projection.read_review_snapshot(**scope)
+        assert applied["highSequence"] == initial["highSequence"] + 4
+        assert len(applied["members"]) == 3
+        assert len(applied["tasks"]) == 2
+        assert not commands.import_native_confirmation(record, "run-1", members)
+        assert projection.read_review_snapshot(**scope) == applied
