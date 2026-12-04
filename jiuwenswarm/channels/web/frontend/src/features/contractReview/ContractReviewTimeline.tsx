@@ -406,9 +406,7 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
   const plan = state.kind === 'open' || state.kind === 'accepted' ? state.plan : null;
   const digest = plan?.digest;
   const validDigest = typeof digest === 'string' && digest.length === 64 && /^[0-9a-f]{64}$/.test(digest);
-  const missingSpecialist = plan && (!plan.members.length || plan.members.some(
-    (member) => member.requiredByPolicy && !member.selectedExpert,
-  ));
+  const missingSpecialist = plan && (!plan.members.length || plan.members.some((member) => !member.selectedExpert));
 
   async function openPlan() {
     if (busy.current || plan) return;
@@ -427,7 +425,9 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       } else if (nonBlank(result.runId)) {
         setState({ kind: 'accepted', plan: shownPlan, runId: result.runId });
       } else {
-        setState({ kind: 'open', plan: shownPlan, confirmable: result.status === 'plan_ready' });
+        const needsConfirmation = record(details.assessment)?.needsConfirmation;
+        const hasPendingAssessment = Array.isArray(needsConfirmation) && needsConfirmation.length > 0;
+        setState({ kind: 'open', plan: shownPlan, confirmable: result.status === 'plan_ready' && !hasPendingAssessment });
       }
     } catch (error) {
       const code = record(error)?.code;
