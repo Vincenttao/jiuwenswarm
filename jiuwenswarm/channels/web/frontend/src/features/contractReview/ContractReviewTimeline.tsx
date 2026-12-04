@@ -484,8 +484,6 @@ const specialtyKeys = new Map([
   ['construction-management', 'contractReview.specialty.construction-management'],
 ]);
 
-const maxEditReasonLength = 1000;
-
 function ReviewCard({ card, sessionId, request, onRemove }: {
   card: PlanRef;
   sessionId: string;
@@ -503,18 +501,28 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
   const digest = plan?.digest;
   const validDigest = typeof digest === 'string' && digest.length === 64 && /^[0-9a-f]{64}$/.test(digest);
   const missingSpecialist = plan && (!plan.members.length || plan.members.some((member) => !member.selectedExpert));
+  const regularAdditions = plan ? plan.additions.filter(({ specialty }) => !plan.pendingDecisions.has(specialty)) : [];
   const editedMember = edit && plan?.members.find((member) => member.specialty === edit.specialty);
-  const editCandidates = (edit?.action === 'add'
+  const pendingDecision = edit && plan?.pendingDecisions.has(edit.specialty);
+  const editCandidates = editedMember?.candidates ?? (edit?.action === 'add'
     ? plan?.additions.find((addition) => addition.specialty === edit.specialty)?.candidates
-    : editedMember?.candidates) ?? [];
+    : undefined) ?? [];
   const reason = edit?.reason.trim() ?? '';
-  const canSave = Boolean(edit && reason && reason.length <= maxEditReasonLength && (
-    edit.action === 'remove' ? editedMember?.requiredByPolicy === false : editCandidates.includes(edit.expert)
+  const canRemove = editedMember ? !editedMember.requiredByPolicy : pendingDecision;
+  const expertAction = editedMember && !pendingDecision ? 'choose' : 'add';
+  const canSave = Boolean(edit && reason && (
+    edit.action === 'remove' ? canRemove : edit.action === expertAction && editCandidates.includes(edit.expert)
   ));
 
   function specialtyLabel(specialty: string) {
     const key = specialtyKeys.get(specialty);
     return key ? t(key) : specialty;
+  }
+
+  function editLabel(action: EditAction, specialty: string) {
+    const decision = plan?.pendingDecisions.has(specialty);
+    const label = decision && action === 'add' ? 'include' : decision && action === 'remove' ? 'omit' : action;
+    return t(`contractReview.edit.${label}`, { specialty: specialtyLabel(specialty) });
   }
 
   function handlePlanFailure(value: unknown): boolean {
