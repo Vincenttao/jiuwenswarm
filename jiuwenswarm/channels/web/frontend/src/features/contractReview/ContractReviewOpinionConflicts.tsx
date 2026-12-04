@@ -338,7 +338,11 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
                 </p>
               ) : (
                 <>
-                  <ul className="space-y-2" aria-label={t(`${copy}.conflicting`)} data-testid="contract-review-conflicts-list">
+                  <ul
+                    className="space-y-2"
+                    aria-label={t(`${copy}.conflicting`)}
+                    data-testid="contract-review-conflicts-list"
+                  >
                     {ready.conflicts.map((conflict, index) => (
                       <li
                         key={conflict.digest}
