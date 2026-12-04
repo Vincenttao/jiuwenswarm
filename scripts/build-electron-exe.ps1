@@ -700,9 +700,18 @@ if ($FrontendOnly) {
 } else {
     Write-Host "`n[4/6] Running PyInstaller (backend)..." -ForegroundColor Yellow
     # Use an extended local path when collecting deeply nested runtime data.
-    $CollectDir = "\\?\$ProjectRoot\dist"
+    $CollectDir = "\\?\$DistributionRoot"
+    $PyInstallerArguments = @(
+        "scripts\jiuwenswarm.spec",
+        "--noconfirm",
+        "--distpath", $CollectDir
+    )
+    if ($GatewayWheelOverride) {
+        # 覆盖构建用独立 workpath，不覆盖默认构建可复用的后端中间产物。
+        $PyInstallerArguments += @("--workpath", (Join-Path $DistributionRoot "pyinstaller-work"))
+    }
     # --no-sync 必需：否则覆盖构建会被锁文件重新同步回旧 Gateway。
-    uv run --no-sync pyinstaller scripts\jiuwenswarm.spec --noconfirm --distpath $CollectDir
+    uv run --no-sync pyinstaller @PyInstallerArguments
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if (-not (Test-Path (Join-Path $BackendDist $BuildExecutableNameWindows))) {
         throw "PyInstaller output not found: $BackendDist\$BuildExecutableNameWindows"
