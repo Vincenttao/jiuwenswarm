@@ -671,6 +671,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
 
     function denySession() {
       denied = true;
+      stopFeed();
       clearTimers();
       receipts.clear();
       snapshot = null;
