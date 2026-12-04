@@ -26,7 +26,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                           ok=True, payload={"model": "ordinary"}))
 
             ordinary.side_effect = run_model
-            app = build_http_app(AppServices())
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
             headers = {"x-user-id": "alice", "x-session-id": "session-a", "x-channel-id": "web"}
             trusted = dict(headers, **{"x-jiuwen-gateway-internal": "test-gateway-token"})
             data = {"query": "核对付款", "contract_review": {"submissionKey": "send-1", "files": [
