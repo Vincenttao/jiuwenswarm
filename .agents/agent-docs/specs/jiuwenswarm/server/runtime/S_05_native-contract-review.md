@@ -100,3 +100,14 @@ Java 仅向带有效来源绑定的确认回执提供已提交的报告引用。
 ## 验证入口
 
 宿主的调用契约见 [`test_native_chat_route.py`](../../../../../../tests/contract_review/test_native_chat_route.py)。跨仓业务设计见 `infrastructure-contract-review/docs/03-architecture/L2-Low-Level-Design/contract-expert-review.md` 的「主会话委托、成员登记与结果回传」。
+
+
+## Windows 原生会审联调目录包
+
+在 Windows PowerShell 7 中将已核验的 Gateway wheel 传给 Electron 构建脚本。
+
+```powershell
+.\scripts\build-electron-exe.ps1 -Test -NoSign -SkipInstaller -GatewayWheelPath C:\path\to\agent_gateway-0.0.1-py3-none-any.whl
+```
+
+脚本在独立虚拟环境同步锁定依赖，然后安装指定的 Gateway wheel。PyInstaller 使用该环境，冻结后端的验证子进程会检查原生会审 RPC 能否到达预期的权限边界。联调产物位于 `dist/native-gateway-wheel-test/`。正式构建仍从 WorkSwarm 依赖锁取得 Gateway。
