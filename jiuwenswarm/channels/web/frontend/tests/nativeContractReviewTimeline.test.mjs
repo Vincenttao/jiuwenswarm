@@ -1140,54 +1140,65 @@ for (const [code, reason] of [
   });
 }
 
-test('the pending owner reviews both native opinions and explicitly records one decision', async () => {
-  const assignment = { messageId, planId: 'p1', runId: 'run-1', memberId: 'legal-1',
-    specialty: 'legal', expert: 'legal-v1' };
-  const member = { kind: 'member', sequence: 3, version: 1, entity_id: JSON.stringify(['run-1', 'legal-1']), payload: assignment };
-  const task = { ...member, kind: 'task', sequence: 4, payload: { ...assignment, state: 'PENDING_DISPATCH', activity: {
-    attempt: 2, operations: [], memberState: 'PENDING_REVIEW', opinion: { state: 'PENDING_REVIEW', revision: 1 },
-  } } };
-  const read = { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1', attempt: 2 };
-  const basis = { materialId: 'C1', version: 'V1', page: 2, quote: '核定计量后支付' };
-  const artifact = (result) => ({ member: 'legal-1', expert: 'legal-v1', attempt: 2, revision: 1,
-    opinion: { findings: [{ item: '付款条件', result, basis }] } });
-  const conflictDigest = 'c'.repeat(64);
-  const decisions = [];
-  const view = await mount(async (method, params) => {
-    if (method === 'contract_review.snapshot') return params.session_id === 'original'
-      ? { ...snapshot, highSequence: 5, members: [coordinator, member], tasks: [task] } : empty;
-    if (method === 'contract_review.opinion_conflicts') {
-      assert.deepEqual(params, read);
-      return { messageId, runId: 'run-1', view: { runId: 'run-1', memberId: 'legal-1', attempt: 2,
-        currentRevision: 1, accepted: artifact('保留计量条件'),
-        conflicts: [{ ...artifact('须先核对第二期付款附件'), digest: conflictDigest }] } };
-    }
-    assert.equal(method, 'contract_review.resolve_opinion');
-    decisions.push(params);
-    return { messageId, runId: 'run-1', memberId: 'legal-1', attempt: 2, digest: conflictDigest,
-      decision: 'adopt', expectedRevision: 1, revision: 2 };
-  }, true);
-  const element = (id) => view.container.querySelector(`[data-testid="${id}"]`);
-  try {
-    await view.render('original');
-    const row = [...view.container.querySelectorAll('[data-testid="team-area-member-item"]')]
-      .find((button) => button.dataset.variant === 'run-1:legal-1');
-    await act(async () => row.click());
-    await view.click('contract-review-open-conflicts');
-    assert.match(element('contract-review-conflicts').textContent, /保留计量条件.*须先核对第二期付款附件/);
-    assert.equal(decisions.length, 0);
-    await view.click('contract-review-conflict-adopt');
-    assert.equal(element('contract-review-confirm-resolution').disabled, true);
-    const reason = element('contract-review-resolution-reason');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reason, '附件补充了复核依据');
-      reason.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-    await view.click('contract-review-confirm-resolution');
-    assert.deepEqual(decisions, [{ ...read, expectedRevision: 1, digest: conflictDigest,
-      decision: 'adopt', reason: '附件补充了复核依据' }]);
-    assert.match(element('contract-review-resolution-receipt').textContent, /2/);
-    await view.render('another');
-    assert.doesNotMatch(view.container.textContent, /第二期付款附件|附件补充了复核依据/);
-  } finally { await view.close(); }
-});
+for (const decision of ['adopt', 'restore', 'revoked']) {
+  test(`the pending owner reviews both native opinions and explicitly records ${decision}`, async () => {
+    const assignment = { messageId, planId: 'p1', runId: 'run-1', memberId: 'legal-1',
+      specialty: 'legal', expert: 'legal-v1' };
+    const member = { kind: 'member', sequence: 3, version: 1, entity_id: JSON.stringify(['run-1', 'legal-1']), payload: assignment };
+    const task = { ...member, kind: 'task', sequence: 4, payload: { ...assignment, state: 'PENDING_DISPATCH', activity: {
+      attempt: 2, operations: [], memberState: 'PENDING_REVIEW', opinion: { state: 'PENDING_REVIEW', revision: 1 },
+    } } };
+    const read = { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1', attempt: 2 };
+    const basis = { materialId: 'C1', version: 'V1', page: 2, quote: '核定计量后支付' };
+    const artifact = (result) => ({ member: 'legal-1', expert: 'legal-v1', attempt: 2, revision: 1,
+      opinion: { findings: [{ item: '付款条件', result, basis }] } });
+    const conflictDigest = 'c'.repeat(64);
+    const decisions = [];
+    let revoked = false;
+    const view = await mount(async (method, params) => {
+      if (method === 'contract_review.snapshot') return params.session_id === 'original'
+        ? { ...snapshot, highSequence: 5, members: [coordinator, member], tasks: [task] } : empty;
+      if (method === 'contract_review.opinion_conflicts') {
+        assert.deepEqual(params, read);
+        if (revoked) throw Object.assign(new Error('private grant detail'), { code: 'NOT_FOUND' });
+        return { messageId, runId: 'run-1', view: { runId: 'run-1', memberId: 'legal-1', attempt: 2,
+          currentRevision: 1, accepted: artifact('保留计量条件'),
+          conflicts: [{ ...artifact('须先核对第二期付款附件'), digest: conflictDigest }] } };
+      }
+      assert.equal(method, 'contract_review.resolve_opinion');
+      decisions.push(params);
+      return { messageId, runId: 'run-1', memberId: 'legal-1', attempt: 2, digest: conflictDigest,
+        decision, expectedRevision: 1, revision: decision === 'adopt' ? 2 : 1 };
+    }, true);
+    const element = (id) => view.container.querySelector(`[data-testid="${id}"]`);
+    try {
+      await view.render('original');
+      const row = [...view.container.querySelectorAll('[data-testid="team-area-member-item"]')]
+        .find((button) => button.dataset.variant === 'run-1:legal-1');
+      await act(async () => row.click());
+      await view.click('contract-review-open-conflicts');
+      assert.match(element('contract-review-conflicts').textContent, /保留计量条件.*须先核对第二期付款附件/);
+      assert.equal(decisions.length, 0);
+      if (decision === 'revoked') {
+        revoked = true;
+        await waitForNativeReview(() => !view.container.textContent.includes('须先核对第二期付款附件'), 160);
+        assert.doesNotMatch(view.container.textContent, /private grant detail|保留计量条件/);
+        assert.equal(element('contract-review-confirm-resolution'), null);
+        return;
+      }
+      await view.click(`contract-review-conflict-${decision}`);
+      assert.equal(element('contract-review-confirm-resolution').disabled, true);
+      const reason = element('contract-review-resolution-reason');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reason, '附件补充了复核依据');
+        reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+      await view.click('contract-review-confirm-resolution');
+      assert.deepEqual(decisions, [{ ...read, expectedRevision: 1, digest: conflictDigest,
+        decision, reason: '附件补充了复核依据' }]);
+      assert.match(element('contract-review-resolution-receipt').textContent, decision === 'adopt' ? /2/ : /1/);
+      await view.render('another');
+      assert.doesNotMatch(view.container.textContent, /第二期付款附件|附件补充了复核依据/);
+    } finally { await view.close(); }
+  });
+}
