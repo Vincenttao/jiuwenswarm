@@ -36,7 +36,7 @@ export function accessDenied(value: unknown): boolean {
   });
 }
 
-function redacted(value: Record<string, unknown> | undefined): boolean {
+export function redacted(value: Record<string, unknown> | undefined): boolean {
   return value?.redacted !== undefined && value.redacted !== false;
 }
 
