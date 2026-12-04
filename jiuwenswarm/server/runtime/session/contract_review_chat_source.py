@@ -1,0 +1,176 @@
+"""Authorize native contract-review submissions and stream their session uploads."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextvars import copy_context
+from inspect import isawaitable
+import re
+import sqlite3
+from typing import Any
+
+from agent_gateway.common.protocol_ids import is_valid_session_id
+from jiuwenswarm.common import utils
+from jiuwenswarm.common.schema.message import ReqMethod
+from jiuwenswarm.enterprise.tenant.tenant_context import TenantContext
+from jiuwenswarm.server.runtime.attachments import upload_storage
+from jiuwenswarm.server.runtime.session.contract_review_commands import (
+    ContractReviewCommand,
+    ContractReviewCommandStore,
+)
+
+_MAX_FILES = 8
+_MAX_CONTENT = 32_768
+_TOKEN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
+_ROLES = ("contract", "supporting")
+
+
+def _text(value: Any, limit: int) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= limit or not value.strip():
+        return False
+    try:
+        return len(value.encode("utf-8")) <= limit
+    except UnicodeError:
+        return False
+
+
+def _token(value: Any) -> bool:
+    return isinstance(value, str) and _TOKEN.fullmatch(value) is not None
+
+
+def _session(value: Any) -> bool:
+    return (
+        isinstance(value, str) and bool(value) and is_valid_session_id(value)
+        and upload_storage.safe_session_dirname(value) == value
+    )
+
+
+def _pdf_name(value: Any) -> bool:
+    return (
+        _text(value, 255) and len(value) > 4 and value.lower().endswith(".pdf")
+        and value == value.strip()
+        and not any(c in '/\\:<>"|?*' or ord(c) < 32 or ord(c) == 127 for c in value)
+        and upload_storage.safe_upload_filename(value) == value
+    )
+
+
+def _attachments(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_FILES:
+        raise ValueError("Invalid contract review attachments")
+    files = []
+    refs = set()
+    names = set()
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ValueError("Invalid contract review attachment")
+        ref, name, role = item.get("fileRef"), item.get("filename"), item.get("role")
+        if not _token(ref) or not _pdf_name(name) or role not in _ROLES:
+            raise ValueError("Invalid contract review attachment")
+        if ref in refs or name.casefold() in names:
+            raise ValueError("Duplicate contract review attachment")
+        refs.add(ref)
+        names.add(name.casefold())
+        files.append({"fileRef": ref, "filename": name, "role": role})
+    if sum(item["role"] == "contract" for item in files) != 1:
+        raise ValueError("Exactly one contract PDF is required")
+    return files
+
+
+async def admit_native_chat(
+    request: Any,
+    store: ContractReviewCommandStore,
+    host_id: str,
+    metadata_resolver: Callable[[str], Mapping[str, Any] | None | Awaitable[Mapping[str, Any] | None]],
+) -> ContractReviewCommand | None:
+    """Record only an explicit native chat submission from its authorized source."""
+    if request.req_method not in (ReqMethod.CHAT_SEND, ReqMethod.CHAT_SEND.value):
+        return None
+    params = request.params
+    review = params.get("contract_review") if isinstance(params, Mapping) else None
+    if not isinstance(review, Mapping):
+        return None
+
+    actor, session_id = request.user_id, request.session_id
+    tenant_user = TenantContext.current_user_id()
+    if not _text(actor, 256) or not _session(session_id) or (tenant_user and tenant_user != actor):
+        raise PermissionError("Invalid contract review source")
+    try:
+        metadata = await asyncio.to_thread(metadata_resolver, session_id)
+        if isawaitable(metadata):
+            metadata = await metadata
+    except Exception:
+        raise PermissionError("Contract review source unavailable") from None
+    if not isinstance(metadata, Mapping) or (
+        metadata.get("user_id") != actor
+        or metadata.get("session_id", session_id) != session_id
+        or metadata.get("archived") or metadata.get("is_archived")
+        or metadata.get("archived_at") or metadata.get("status") == "archived"
+        or metadata.get("execution_blocked") or metadata.get("metadata_corrupted")
+    ):
+        raise PermissionError("Contract review source unavailable")
+    project = metadata.get("project_id")
+    if not _text(project, 256):
+        raise PermissionError("Contract review source has no project")
+
+    submission_key, content = review.get("submissionKey"), params.get("query")
+    if not _token(submission_key) or not _text(content, _MAX_CONTENT):
+        raise ValueError("Invalid contract review submission key or content")
+    message = {"content": content, "files": _attachments(review.get("files"))}
+    try:
+        return await asyncio.to_thread(
+            store.submit, host_id, actor, session_id, submission_key, "intake", message,
+            {"project": project},
+        )
+    except (OSError, sqlite3.Error):
+        raise OSError("Unable to record contract review submission") from None
+
+
+async def open_native_upload(command: ContractReviewCommand, file_ref: str) -> AsyncIterator[bytes]:
+    """Resolve an opaque ref from the durable message, never from a caller path."""
+    session_id = command.session_id
+    tenant_user = TenantContext.current_user_id()
+    if not _session(session_id) or not _token(file_ref) or (tenant_user and tenant_user != command.actor_id):
+        raise PermissionError("Invalid contract review upload reference")
+    try:
+        files = _attachments(command.message.get("files") if isinstance(command.message, Mapping) else None)
+    except ValueError:
+        raise PermissionError("Invalid contract review upload reference") from None
+    filename = next((item["filename"] for item in files if item["fileRef"] == file_ref), None)
+    if filename is None:
+        raise PermissionError("Invalid contract review upload reference")
+
+    # Pin the trusted tenant context even if iteration happens in another task.
+    context = copy_context()
+
+    def read_chunk(offset: int) -> tuple[bytes, int, bool]:
+        try:
+            path = utils.get_agent_sessions_dir() / session_id / "uploads" / filename
+            result = upload_storage.read_session_upload_chunk(
+                session_id, str(path), offset, upload_storage.UPLOAD_READ_CHUNK_BYTES,
+            )
+            data = base64.b64decode(result["data_base64"], validate=True)
+        except PermissionError:
+            raise PermissionError("Contract review upload unavailable") from None
+        except (OSError, ValueError):
+            raise OSError("Contract review upload unavailable") from None
+        return data, result["size"], result["eof"]
+
+    async def stream() -> AsyncIterator[bytes]:
+        offset = 0
+        expected_size = None
+        while True:
+            data, size, eof = await asyncio.to_thread(context.copy().run, read_chunk, offset)
+            if offset == 0:
+                if not data.startswith(b"%PDF-"):
+                    raise ValueError("Contract review upload is not a PDF")
+                expected_size = size
+            if size != expected_size or not data or eof != (offset + len(data) == size):
+                raise OSError("Contract review upload changed during reading")
+            offset += len(data)
+            yield data
+            if eof:
+                return
+
+    return stream()
