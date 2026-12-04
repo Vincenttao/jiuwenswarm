@@ -482,6 +482,20 @@ if ($GatewayWheelOverride) {
         -not $GatewayWheelFileName.StartsWith("agent_gateway", [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "-GatewayWheelPath must point to an agent_gateway *.whl file: $GatewayWheelFullPath"
     }
+
+    # ── 隔离构建进程的用户数据根（仅 -GatewayWheelPath 覆盖分支）──────────────
+    # PyInstaller 在 Analysis 阶段就会真实 import WorkSwarm 包，因此默认数据布局
+    # 会在打包机上执行用户数据目录迁移，并在 Windows 上尝试 UAC 符号链接提权。
+    # 覆盖构建在参数/wheel 校验之后、任何包导入（首个 uv run）之前，把数据根指向
+    # 仓库内被忽略的构建子目录，并显式使用既有的 legacy 布局退出开关（不触发迁移）。
+    # 三个变量只属于本次构建进程，不做任何持久化，也绝不写入应用产物。
+    $GatewayWheelBuildData = Join-Path $ProjectRoot "build\native-gateway-wheel-data"
+    New-Item -ItemType Directory -Path $GatewayWheelBuildData -Force | Out-Null
+    $env:JIUWENSWARM_DATA_DIR = $GatewayWheelBuildData
+    $env:JIUWENSWARM_HOME = $GatewayWheelBuildData
+    $env:JIUWENSWARM_DATA_LAYOUT = "legacy"
+    $GatewayWheelDataOverridden = $true
+    Write-Host "[gateway-wheel] Isolated build data root: $GatewayWheelBuildData (legacy layout)" -ForegroundColor Yellow
 }
 
 # ── 产物输出目录 ──────────────────────────────────────────────────────────────
