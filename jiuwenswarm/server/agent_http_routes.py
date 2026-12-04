@@ -1098,9 +1098,13 @@ def _public_native_review_report(
 async def _runtime_contract_review_execution(
     request: Request, agent_request: AgentRequest, message_id: str, kind: str,
 ) -> JSONResponse:
+    import sqlite3
+    from urllib.parse import urlencode
+
+    from jiuwenswarm.common import utils
     from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
     from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
-    from jiuwenswarm.server.runtime.session.contract_review_commands import native_intake_binding
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore, native_intake_binding
     from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
 
     errors = {
@@ -1115,7 +1119,7 @@ async def _runtime_contract_review_execution(
     if kind not in _NATIVE_REVIEW_EXECUTION_PARAMS:
         return fail(404)
     try:
-        run_id, member_id, seq, path, evidence_ref = _native_review_execution_scope(request, kind)
+        run_id, member_id, detail_number, path, evidence_ref = _native_review_execution_scope(request, kind)
     except ValueError:
         return fail(400)
 
@@ -1132,7 +1136,7 @@ async def _runtime_contract_review_execution(
             # A current signed GET checks project access and supplies the durable source proof.
             plan = _native_review_execution_body(await _request_native_review_plan(command, plan_id))
             if isinstance(plan, int):
-                return fail(plan)
+                return fail(503 if kind == "report" and plan == 400 else plan)
             proof = _parse_confirmation(plan, command, binding)
             if proof is None or proof.run_id != run_id:
                 return fail(404)
@@ -1140,20 +1144,40 @@ async def _runtime_contract_review_execution(
             if member_id is not None and member_id not in roster:
                 return fail(404)
 
-            result = _native_review_execution_body(await _request_native_review_api(command, path))
-            if isinstance(result, int):
-                return fail(result)
-            if kind == "graph":
-                view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
-            elif evidence_ref is not None:
-                view = _public_native_review_evidence(result, evidence_ref)
+            if kind == "report":
+                revision = detail_number
+                if revision is None or revision not in proof.reports:
+                    return fail(404)
+                digest = proof.reports[revision]
+                queue = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
+                if not await asyncio.to_thread(
+                    ContractReviewCommandStore.has_native_report_card, queue, command, proof.run_id,
+                    plan_rev=proof.plan_rev, revision=revision, digest=digest,
+                ):
+                    return fail(404)
+                source = urlencode({
+                    "hostInstance": command.host_id, "sessionId": command.session_id, "messageId": command.message_id,
+                })
+                path = f"/runs/{proof.run_id}/reports/{revision}/native?{source}"
+                result = _native_review_execution_body(await _request_native_review_api(command, path))
+                if isinstance(result, int):
+                    return fail(404 if result == 404 else 503)
+                view = _public_native_review_report(result, plan_id, proof.plan_rev, revision, digest, roster)
             else:
-                view = _public_native_review_trace(kind, result, seq)
+                result = _native_review_execution_body(await _request_native_review_api(command, path))
+                if isinstance(result, int):
+                    return fail(result)
+                if kind == "graph":
+                    view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
+                elif evidence_ref is not None:
+                    view = _public_native_review_evidence(result, evidence_ref)
+                else:
+                    view = _public_native_review_trace(kind, result, detail_number)
             await recheck_native_source(command)
         return _native_review_response(agent_request, {"messageId": command.message_id, "runId": run_id, "view": view})
     except PermissionError:
         return fail(404)
-    except (OSError, ValueError, RecursionError):
+    except (OSError, sqlite3.Error, ValueError, RecursionError):
         return fail(503)
 
 
