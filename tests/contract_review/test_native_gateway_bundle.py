@@ -20,6 +20,10 @@ def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync(
     assert "--no-deps" in source[override:freeze]
     assert "--require-native-contract-review" in source[verify:]
     assert "UV_PROJECT_ENVIRONMENT" in source
+    assert "$env:JIUWENSWARM_DATA_DIR = $GatewayWheelBuildData" in source
+    assert "$env:JIUWENSWARM_HOME = $GatewayWheelBuildData" in source
+    assert '$env:JIUWENSWARM_DATA_LAYOUT = "legacy"' in source
+    assert source.index("$env:JIUWENSWARM_DATA_DIR = $GatewayWheelBuildData") < freeze
 
     assert 'Join-Path $ProjectRoot "build\\native-gateway-wheel-venv"' in source
     assert 'Join-Path $ProjectRoot "dist\\native-gateway-wheel-test"' in source
@@ -75,7 +79,10 @@ def test_gateway_bundle_passes_the_probe_to_the_isolated_child_only(monkeypatch,
     monkeypatch.setattr(bundle, "find_spec", lambda _: SimpleNamespace(submodule_search_locations=[str(tmp_path)]))
     monkeypatch.setattr(bundle.subprocess, "run", run)
     monkeypatch.setenv(flag, "parent-value")
+    monkeypatch.setenv("JIUWENSWARM_DATA_LAYOUT", "profile")
     assert bundle.run_isolated(tmp_path / "workswarm.exe", require_native_contract_review=required) == 0
     assert (observed.get(flag) == "1") == required
     assert observed["JIUWENSWARM_DATA_DIR"] != str(tmp_path)
+    assert observed["JIUWENSWARM_DATA_LAYOUT"] == ("legacy" if required else "profile")
     assert bundle.os.environ[flag] == "parent-value"
+    assert bundle.os.environ["JIUWENSWARM_DATA_LAYOUT"] == "profile"
