@@ -75,12 +75,25 @@ function readSnapshot(value: unknown) {
   return { cards: [...refs.values()], coordinator: nonBlank(displayName) ? displayName : null };
 }
 
-function readPlan(plan: Record<string, unknown>): ReviewPlan | null {
+function eligibleCandidates(values: unknown): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(values)) {
+    for (const value of values) {
+      const candidate = record(value);
+      if (candidate?.eligible === true && nonBlank(candidate.id)) ids.add(candidate.id);
+    }
+  }
+  return [...ids];
+}
+
+function readPlan(plan: Record<string, unknown>, rev: number): ReviewPlan | null {
   if (!nonBlank(plan.instruction) || !Array.isArray(plan.members)) return null;
   const members: ReviewMember[] = [];
+  const specialties = new Set<string>();
   for (const value of plan.members) {
     const member = record(value);
-    if (!member || !nonBlank(member.specialty)) return null;
+    if (!member || !nonBlank(member.specialty) || specialties.has(member.specialty)) return null;
+    specialties.add(member.specialty);
     const evidence: ReviewMember['evidence'] = [];
     if (Array.isArray(member.evidence)) {
       for (const value of member.evidence) {
@@ -92,13 +105,47 @@ function readPlan(plan: Record<string, unknown>): ReviewPlan | null {
     }
     members.push({
       specialty: member.specialty,
+      candidates: eligibleCandidates(member.candidates),
       selectedExpert: nonBlank(member.selectedExpert) ? member.selectedExpert : null,
       requiredByPolicy: member.requiredByPolicy !== false,
       reason: nonBlank(member.reason) ? member.reason : null,
       evidence,
     });
   }
-  return { instruction: plan.instruction, digest: typeof plan.digest === 'string' ? plan.digest : null, members };
+  const additions: SpecialtyCandidates[] = [];
+  if (Array.isArray(plan.additions)) {
+    for (const value of plan.additions) {
+      const addition = record(value);
+      if (!addition || !nonBlank(addition.specialty) || specialties.has(addition.specialty)) continue;
+      const candidates = eligibleCandidates(addition.candidates);
+      if (!candidates.length) continue;
+      additions.push({ specialty: addition.specialty, candidates });
+      specialties.add(addition.specialty);
+    }
+  }
+  return {
+    rev,
+    instruction: plan.instruction,
+    digest: typeof plan.digest === 'string' ? plan.digest : null,
+    members,
+    additions,
+  };
+}
+
+function readReadyPlan(value: unknown, card: PlanRef, minRev: number): CardState {
+  const result = record(value);
+  if (result?.status !== 'plan_ready') return { kind: 'error' };
+  const details = record(result.plan);
+  const rev = details?.rev;
+  if (result.messageId !== card.messageId || !details || details.planId !== card.planId ||
+      typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < minRev) {
+    return { kind: 'conflict' };
+  }
+  const plan = readPlan(details, rev);
+  if (!plan) return { kind: 'error' };
+  if (nonBlank(details.runId)) return { kind: 'accepted', plan, runId: details.runId };
+  const needsConfirmation = record(details.assessment)?.needsConfirmation;
+  return { kind: 'open', plan, confirmable: !Array.isArray(needsConfirmation) || !needsConfirmation.length };
 }
 
 const accessCodes = new Set([
