@@ -730,3 +730,92 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                     headers=headers)
                         self.assertEqual(200, response.status_code, response.text)
                         self.assertEqual({"seq": 2, "redacted": True}, response.json()["data"]["view"])
+
+    async def test_owner_supplement_decision_is_bound_to_the_persisted_source_card(self):
+        import hashlib
+
+        from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "contract_review_commands.sqlite"
+            store = ContractReviewCommandStore(path)
+            initial = store.submit("desktop", "alice", "original", "intake-1", "intake",
+                                   {"content": "核对付款", "files": []}, {"project": "bridge"})
+            lease = store.claim(now=10, lease_seconds=5)
+            draft = {"intakeId": "i1", "planId": "p1", "rev": 1, "digest": "a" * 64}
+            self.assertTrue(store.complete(initial.message_id, lease.lease_token, draft, now=11))
+            origin = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
+                                       message_id=initial.message_id)
+            roster = [{"memberId": "finance-1", "specialty": "finance", "expert": "finance"}]
+            self.assertTrue(store.import_native_confirmation(origin, "run-1", roster, plan_rev=2))
+            decision = {"memberId": "finance-1", "attempt": 1, "requestId": "request-1", "role": "schedule",
+                        "submissionId": "submission-1", "materialId": "S1", "version": 1}
+            identity = ["run-1", "finance-1", 1, "request-1", "submission-1"]
+            card_id = "supplement-decision-" + hashlib.sha256(
+                json.dumps(identity, separators=(",", ":")).encode(),
+            ).hexdigest()
+            ContractReviewProjectionStore(path).upsert_review_event(
+                host_id="desktop", session_id="original", project_id="bridge", kind="card", entity_id=card_id,
+                event_id="fixture-supplement-usage", version=1, payload={
+                    "type": "supplement-decision", "messageId": initial.message_id, "planId": "p1",
+                    "planRev": 2, "runId": "run-1", **decision,
+                },
+            )
+            plan = dict(draft, project="bridge", rev=2, runId="run-1", confirmation={
+                "hostInstance": "desktop", "sessionId": "original", "messageId": initial.message_id,
+                "runId": "run-1", "members": roster, "supplementDecisions": [decision],
+            })
+            posts = []
+
+            async def upstream(request):
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                if request.method == "GET":
+                    self.assertEqual("/v1/projects/bridge/plans/p1", request.url.path)
+                    return httpx.Response(200, json=plan)
+                self.assertEqual("POST", request.method)
+                self.assertEqual("/v1/projects/bridge/members/finance-1/supplements/submission-1/decision",
+                                 request.url.path)
+                selected = json.loads(await request.aread())
+                posts.append(selected)
+                if selected["usageDecision"] != "revision":
+                    return httpx.Response(409, json={"code": "SUBMISSION_ALREADY_DECIDED",
+                                                     "detail": "private-conflict"})
+                self.assertEqual({"attempt": 1, "usageDecision": "revision", "reason": "负责人证据确认修订正文"}, selected)
+                plan["confirmation"]["supplementDecisions"] = []
+                return httpx.Response(200, json={"submissionId": "submission-1", "usageDecision": "revision",
+                                                 "bodyVersion": "V2", "runFrozen": True,
+                                                 "private": "database-diagnostic"})
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "gateway-test-token"}
+            route = f"/api/v1/contract-review/commands/{initial.message_id}/supplement-decision"
+            body = {"cardId": card_id, "usageDecision": "revision", "reason": "负责人证据确认修订正文"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "gateway-test-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}),                         patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"),                         patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                              return_value={"user_id": "alice", "project_id": "bridge"}),                         patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        copy = await client.post(route, json=body, headers=dict(headers, **{"x-session-id": "copied"}))
+                        self.assertEqual(404, copy.status_code)
+                        forged = await client.post(route, json=dict(body, cardId="supplement-decision-" + "f" * 64),
+                                                   headers=headers)
+                        self.assertEqual(404, forged.status_code)
+                        for invalid in (dict(body, reason=" "), dict(body, memberId="other")):
+                            self.assertEqual(400, (await client.post(route, json=invalid, headers=headers)).status_code)
+                        self.assertEqual([], posts)
+                        accepted = await client.post(route, json=body, headers=headers)
+                        self.assertEqual(200, accepted.status_code, accepted.text)
+                        self.assertEqual("no-store", accepted.headers["cache-control"])
+                        self.assertEqual({"messageId": initial.message_id, "cardId": card_id,
+                                          "submissionId": "submission-1", "usageDecision": "revision",
+                                          "bodyVersion": "V2", "runFrozen": True}, accepted.json()["data"])
+                        restarted = await client.post(route, json=body, headers=headers)
+                        self.assertEqual(accepted.json()["data"], restarted.json()["data"])
+                        conflict = await client.post(route, json=dict(body, usageDecision="attachment"), headers=headers)
+                        self.assertEqual(409, conflict.status_code)
+                        self.assertNotIn("private-conflict", conflict.text)
