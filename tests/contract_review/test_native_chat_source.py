@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import uuid
 from unittest.mock import patch
 
 from jiuwenswarm.common import utils
@@ -47,12 +48,13 @@ class NativeChatSourceTest(unittest.IsolatedAsyncioTestCase):
             with patch.dict("os.environ", {"JIUWENSWARM_EDITION": "enterprise"}), \
                     patch.object(utils, "get_user_workspace_dir", lambda: root), \
                     TenantContext.scoped(utils.build_tenant_key("g", "b", "u")):
-                uploads = utils.get_agent_sessions_dir() / "session-a" / "uploads"
+                session_id = "session-" + uuid.uuid4().hex
+                uploads = utils.get_agent_sessions_dir() / session_id / "uploads"
                 uploads.mkdir(parents=True)
                 path = uploads / "合同.pdf"
                 data = b"%PDF-1.7\n" + bytes(range(256)) * 3000
                 path.write_bytes(data)
-                command = SimpleNamespace(session_id="session-a", actor_id="u", message={
+                command = SimpleNamespace(session_id=session_id, actor_id="u", message={
                     "files": [{"fileRef": "doc", "filename": path.name, "role": "contract"}],
                 })
                 stream = await open_native_upload(command, "doc")
