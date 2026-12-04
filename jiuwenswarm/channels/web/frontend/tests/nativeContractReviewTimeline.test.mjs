@@ -439,6 +439,37 @@ test('the native timeline resumes its ordered event subscription and clears a re
   } finally { await view.close(); }
 });
 
+test('a reset clears cached review data and retries a temporary snapshot failure', async () => {
+  const previousTag = 'a'.repeat(64);
+  const currentTag = 'b'.repeat(64);
+  const currentCard = { ...planCard, version: 2, sequence: 3, payload: { ...planCard.payload, rev: 3 } };
+  let snapshotRequests = 0;
+  let resumed = false;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      snapshotRequests += 1;
+      if (snapshotRequests === 1) return { ...snapshot, viewTag: previousTag };
+      if (snapshotRequests === 2) throw new Error('temporary snapshot failure');
+      return { ...snapshot, highSequence: 3, viewTag: currentTag, cards: [currentCard] };
+    }
+    assert.equal(method, 'contract_review.events');
+    if (params.viewTag === currentTag) {
+      assert.equal(params.after, 3);
+      resumed = true;
+      return new Promise(() => {});
+    }
+    return { after: 2, nextSequence: 2, highSequence: 3, viewTag: currentTag, resetRequired: true, events: [] };
+  });
+  try {
+    await view.render('original');
+    await waitForNativeReview(() => snapshotRequests === 2);
+    assert.equal(view.container.textContent, '', 'discard the old view while current auth cannot be confirmed');
+    await waitForNativeReview(() => resumed, 160);
+    assert.match(view.container.textContent, /第 3 版/);
+    assert.equal(snapshotRequests, 3);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
