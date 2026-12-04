@@ -373,19 +373,25 @@ test('the native member area opens the correct expert when two batches use the s
     assert.match(detail.textContent, /待派单/);
     assert.doesNotMatch(detail.textContent, /run-12/);
     activity = {
+      memberId: 'member-23',
       attempt: 1,
-      memberState: 'DELIVERED',
+      memberState: 'DELIVERY_FAILED',
       operations: [
         { operationKey: 'admit-23', action: 'admit', attempt: 1, state: 'ACCEPTED', taskId: 'remote-task-23' },
         { operationKey: 'resume-23', action: 'resume', attempt: 1, state: 'PENDING_VERIFICATION' },
         { operationKey: 'other-attempt', action: 'resume', attempt: 2, state: 'ACCEPTED', taskId: 'wrong-attempt-task' },
       ],
-      opinion: { state: 'ACCEPTED', revision: 1 },
+      opinion: { state: 'REJECTED', revision: 1, reasonCode: 'CITATION_REJECTED' },
     };
     await waitForNativeReview(() => detail.textContent.includes('remote-task-23'), 240);
     assert.match(detail.textContent, /已受理/);
     assert.match(detail.textContent, /待核实/);
-    assert.match(detail.textContent, /验收通过/);
+    assert.match(detail.textContent, /拒收/);
+    assert.match(detail.textContent, /引文|CITATION_REJECTED/);
+    assert.doesNotMatch(detail.textContent, /验收通过/);
+    activity = { ...activity, memberState: 'DELIVERED', opinion: { state: 'ACCEPTED', revision: 1 } };
+    await waitForNativeReview(() => detail.textContent.includes('验收通过'), 240);
+    assert.doesNotMatch(detail.textContent, /拒收/);
     assert.doesNotMatch(detail.textContent, /wrong-attempt-task|run-12/);
     await act(async () => row('review-coordinator').click());
     assert.match(detail.textContent, /Agent-Hub/);
