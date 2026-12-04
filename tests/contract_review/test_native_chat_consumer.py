@@ -219,6 +219,15 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         for private in ("private-lease", "unverified-task", "other-run-member"):
                             self.assertNotIn(private, progress.text)
                         self.assertEqual(recovered, snapshot("original"))
+                        changed_view = await client.get("/api/v1/contract-review/events", headers=headers, params={
+                            "after": public["highSequence"], "limit": 4, "waitMs": 0, "viewTag": public["viewTag"],
+                        })
+                        self.assertEqual(200, changed_view.status_code, changed_view.text)
+                        view_reset = changed_view.json()["data"]
+                        self.assertTrue(view_reset["resetRequired"])
+                        self.assertEqual([], view_reset["events"])
+                        self.assertEqual(public["highSequence"], view_reset["highSequence"])
+                        self.assertNotEqual(public["viewTag"], view_reset["viewTag"])
                         live["activity"][0]["memberState"] = "DELIVERED"
                         live["activity"][0]["opinion"] = {"state": "ACCEPTED", "revision": 1, "detail": "private-opinion"}
                         checked = await client.get(snapshot_url, headers=headers)
