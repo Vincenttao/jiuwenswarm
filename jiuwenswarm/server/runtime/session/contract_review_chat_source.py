@@ -122,20 +122,36 @@ async def admit_native_chat(
     submission_key, content = review.get("submissionKey"), params.get("query")
     if not _token(submission_key) or not _text(content, _MAX_CONTENT):
         raise ValueError("Invalid contract review submission key or content")
-    message = {"content": content, "files": _attachments(review.get("files"))}
-    try:
-        return await asyncio.to_thread(
-            store.submit, host_id, actor, session_id, submission_key, "intake", message,
-            {"project": project},
-        )
-    except (OSError, sqlite3.Error):
-        raise OSError("Unable to record contract review submission") from None
+    from jiuwenswarm.server.runtime.session import contract_review_upload
+
+    files = _attachments(review.get("files"))
+    message = {"content": content, "files": files}
+    staged = [item for item in files if contract_review_upload.is_digest_ref(item["fileRef"])]
+
+    def submit(source_session: str, source_project: str) -> ContractReviewCommand:
+        for item in staged:
+            contract_review_upload.require_completed_upload(
+                source_session, actor, source_project, item["fileRef"], item["filename"],
+            )
+        try:
+            return store.submit(host_id, actor, source_session, submission_key, "intake", message,
+                                {"project": source_project})
+        except (OSError, sqlite3.Error):
+            raise OSError("Unable to record contract review submission") from None
+
+    if staged:
+        return await with_native_source_lock(actor, session_id, submit, expected_project=project)
+    return await asyncio.to_thread(submit, session_id, project)
 
 
 async def resolve_native_source_context(
     actor: str, session_id: str | None, *, expected_project: str | None = None,
 ) -> str:
     """Resolve the current project of an owned, active session in the bound tenant."""
+    return await asyncio.to_thread(_resolve_native_source_context, actor, session_id, expected_project)
+
+
+def _resolve_native_source_context(actor: str, session_id: str | None, expected_project: str | None) -> str:
     from jiuwenswarm.server.runtime.session import lifecycle, session_metadata
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
 
@@ -144,7 +160,7 @@ async def resolve_native_source_context(
             or (tenant_user and tenant_user != actor)):
         raise SourceForbidden("Invalid contract review source")
 
-    def read_metadata():
+    try:
         sessions = utils.get_agent_sessions_dir()
         session = sessions / session_id
         if any(path.is_symlink() for path in (sessions, session, session / "metadata.json")):
@@ -153,10 +169,7 @@ async def resolve_native_source_context(
         if (state.get("blocked") or state.get("write_blocked") or state.get("deleted")
                 or lifecycle.logically_archived(state) or lifecycle.session_paths(session_id)[1].exists()):
             raise SourceForbidden("Contract review source unavailable")
-        return session_metadata.get_session_metadata(session_id, cache_bust=True, enable_writeback=False)
-
-    try:
-        metadata = await asyncio.to_thread(read_metadata)
+        metadata = session_metadata.get_session_metadata(session_id, cache_bust=True, enable_writeback=False)
     except SourceForbidden:
         raise
     except lifecycle.LifecycleError as exc:
@@ -176,6 +189,34 @@ async def resolve_native_source_context(
     if not _text(project, 256) or (expected_project is not None and project != expected_project):
         raise SourceForbidden("Contract review source unavailable")
     return project
+
+
+async def with_native_source_lock(
+    actor: str, session_id: str | None, action: Callable[[str, str], Any], *, expected_project: str | None = None,
+) -> Any:
+    """Keep the final source check and its disk action in one locked worker thread."""
+    from jiuwenswarm.server.runtime.session import lifecycle
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
+
+    if session_id is None:
+        raise SourceForbidden("Invalid contract review source")
+    project = await resolve_native_source_context(actor, session_id, expected_project=expected_project)
+
+    def locked():
+        try:
+            with lifecycle.resource_lock("session", session_id):
+                _resolve_native_source_context(actor, session_id, project)
+                state = lifecycle.state("project", project)
+                if (state.get("blocked") or state.get("write_blocked") or state.get("deleted")
+                        or lifecycle.logically_archived(state)):
+                    raise SourceForbidden("Contract review source unavailable")
+                return action(session_id, project)
+        except lifecycle.LifecycleError as exc:
+            if exc.code == "BAD_REQUEST":
+                raise SourceForbidden("Invalid contract review source") from None
+            raise OSError("Unable to access contract review source") from None
+
+    return await asyncio.to_thread(locked)
 
 
 async def recheck_native_source(command: ContractReviewCommand) -> str:
