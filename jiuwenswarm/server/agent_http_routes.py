@@ -1193,22 +1193,7 @@ def _public_native_review_report(
         if member in seen or member not in roster or entry["expert"] != roster[member][1]:
             raise ValueError("Native report does not match the confirmed roster")
         seen.add(member)
-        opinion = row.get("opinion")
-        if not isinstance(opinion, dict):
-            raise ValueError("Invalid native report opinion")
-        findings = []
-        for row in _native_review_execution_rows(opinion, "findings"):
-            finding = _native_review_report_fields(row, {"item": str, "result": str})
-            if "comment" in row:
-                finding.update(_native_review_report_fields(row, {"comment": str}))
-            basis = row.get("basis")
-            if not isinstance(basis, dict):
-                raise ValueError("Invalid native report citation")
-            finding["basis"] = _native_review_report_fields(basis, {
-                "materialId": str, "version": str, "page": int, "quote": str,
-            })
-            findings.append(finding)
-        opinions.append({**entry, "opinion": {"findings": findings}})
+        opinions.append({**entry, "opinion": _public_native_review_findings(row)})
     if seen != roster.keys():
         raise ValueError("Native report is missing confirmed members")
     return {**public, "opinions": opinions}
