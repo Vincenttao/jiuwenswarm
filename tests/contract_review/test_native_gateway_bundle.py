@@ -69,6 +69,31 @@ def test_gateway_bundle_rejects_a_frozen_gateway_missing_a_native_route(monkeypa
         bundle.verify_native_contract_review_gateway()
 
 
+@pytest.mark.parametrize("missing", [
+    "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
+    "jiuwenswarm.common.service_errors",
+])
+def test_gateway_bundle_rejects_missing_dependencies_of_file_loaded_plugins(monkeypatch, missing):
+    def import_frozen(name):
+        if name == missing:
+            raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+        return SimpleNamespace(__all__=())
+
+    monkeypatch.setattr(bundle.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(bundle, "import_module", import_frozen)
+    monkeypatch.setattr(bundle, "verify_gateway_extensions", lambda: None)
+
+    with pytest.raises(ModuleNotFoundError) as error:
+        bundle.verify_gateway_adapter_bundle()
+    assert error.value.name == missing
+
+
+def test_gateway_freeze_collects_dependencies_of_file_loaded_plugins():
+    spec = (Path(__file__).resolve().parents[2] / "scripts/jiuwenswarm.spec").read_text(encoding="utf-8-sig")
+    assert '"jiuwenswarm.gateway.channel_manager.web.speech_handlers"' in spec
+    assert '"jiuwenswarm.common.service_errors"' in spec
+
+
 @pytest.mark.parametrize("required", [False, True])
 def test_gateway_bundle_passes_the_probe_to_the_isolated_child_only(monkeypatch, tmp_path, required):
     observed = {}
