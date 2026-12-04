@@ -84,7 +84,9 @@
       "noRefs": "没有可查看的输入或输出引用。",
       "openEvidence": "预览引用原页：{{ref}}",
       "evidenceTitle": "引用原页预览",
+      "evidenceMaterialId": "材料标识：{{materialId}}",
       "evidenceVersion": "材料版本：{{version}}",
+      "evidenceUnavailable": "原页当前不可查看",
       "closeEvidence": "关闭原页预览",
       "kind": {
         "tool": "工具",
