@@ -154,8 +154,9 @@ function ExecutionGraph({ scope, planId, request, onDenied }: ExecutionActions &
               <li key={node.id} className="flex min-w-0 flex-[1_1_8rem] flex-col text-center">
                 {fromContract.has(node.id) && <span aria-hidden="true" className="text-text-muted">↓</span>}
                 <div className="grow space-y-1 rounded-md border border-border p-2">
-                  <Button size="sm" variant="quiet" className="max-w-full" aria-pressed={node.id === memberId}
-                    data-testid={`contract-review-graph-member-${node.id}`} onClick={() => setMemberId(node.id)}>
+                  <Button size="sm" variant={node.id === memberId ? 'primary' : 'quiet'} className="max-w-full"
+                    aria-pressed={node.id === memberId} data-testid={`contract-review-graph-member-${node.id}`}
+                    onClick={() => setMemberId(node.id)}>
                     {label(node)}
                   </Button>
                   <p>{t(`contractReview.roster.${memberStates.get(node.state ?? '') ?? 'unknown'}`)}</p>
