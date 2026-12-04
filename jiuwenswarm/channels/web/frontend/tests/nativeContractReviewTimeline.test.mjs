@@ -285,6 +285,7 @@ test('the native drawer retries only the eligible failed attempt and recovers a 
     opinion: { state: 'REJECTED', revision: 1, reasonCode: 'CITATION_REJECTED' } };
   const calls = [];
   let first = true;
+  let refused;
   let resolveReceipt;
   const view = await mount(async (method, params) => {
     if (method === 'contract_review.snapshot') {
@@ -295,6 +296,7 @@ test('the native drawer retries only the eligible failed attempt and recovers a 
     }
     assert.equal(method, 'contract_review.retry');
     calls.push(params);
+    if (refused) throw Object.assign(new Error("private authority detail"), { code: refused });
     if (first) {
       first = false;
       throw new Error('private upstream response was lost');
@@ -331,8 +333,19 @@ test('the native drawer retries only the eligible failed attempt and recovers a 
     assert.match(element('contract-review-retry-receipt').textContent, /2/);
     assert.doesNotMatch(element('contract-review-retry-receipt').textContent, /已受理/);
     assert.ok(!element('contract-review-confirm-retry') || element('contract-review-confirm-retry').disabled);
-    activity = { attempt: 2, operations: [], memberState: 'PENDING_DISPATCH' };
-    await waitForNativeReview(() => !element('contract-review-open-retry'), 125);
+    activity = { ...activity, attempt: 2 };
+    await waitForNativeReview(() => element('contract-review-open-retry') && !element('contract-review-retry-receipt'), 125);
+    await view.click('contract-review-open-retry');
+    const nextReason = element('contract-review-retry-reason');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(nextReason, '再审新一轮');
+      nextReason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    refused = 'RUN_NOT_RETRYABLE';
+    await view.click('contract-review-confirm-retry');
+    assert.ok(element('contract-review-confirm-retry').disabled);
+    assert.doesNotMatch(view.container.textContent, /private authority detail/);
+    assert.equal(calls.at(-1).attempt, 2);
     await view.render('elsewhere');
     assert.equal(element('contract-review-retry-receipt'), null);
   } finally { await view.close(); }
