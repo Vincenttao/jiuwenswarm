@@ -858,7 +858,6 @@ export function ToolPanel({
           icon={<img src={teamIcon} width={16} height={16} aria-hidden="true" />}
           childCount={subagentTasks.length || reviewRoster.length}
           maxCollapsedCount={subagentTasks.length ? 4 : reviewRoster.length}
-          maxCollapsedCount={4}
           onExpand={() => {
             setSingleAgentPanelSelectedSubagentId(null);
             expandTo('subagents');
