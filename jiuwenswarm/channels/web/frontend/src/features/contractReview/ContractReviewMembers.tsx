@@ -60,7 +60,7 @@ function RosterList({ roster, MemberRow }: {
       {roster.map((member) => {
         const expert = member.kind === 'expert' ? member : null;
         return (
-          <MemberListItem
+          <MemberRow
             key={member.key}
             compact
             selected={member.key === selectedKey}
