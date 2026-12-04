@@ -58,7 +58,7 @@ test('reopened chat can open the coordinator plan and explicitly confirm the dis
   const view = await mount(async (method, params) => {
     calls.push([method, params]);
     if (method === 'contract_review.snapshot') return snapshot;
-    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan };
+    if (method === 'contract_review.plan') return { messageId, status: 'plan_ready', plan };
     if (method === 'contract_review.confirm') return { messageId, runId: 'run-1', memberIds: ['m1', 'm2'], replay: false };
     assert.fail(`Unexpected method ${method}`);
   });
@@ -77,7 +77,7 @@ test('reopened chat can open the coordinator plan and explicitly confirm the dis
     await view.click(`contract-review-confirm-${messageId}`);
     assert.deepEqual(calls, [
       ['contract_review.snapshot', { session_id: 'original' }],
-      ['contract_review.status', { session_id: 'original', messageId }],
+      ['contract_review.plan', { session_id: 'original', messageId }],
       ['contract_review.confirm', { session_id: 'original', messageId, planId: 'p1', rev: 2, digest }],
     ]);
     assert.match(view.container.textContent, /run-1/);
@@ -93,7 +93,7 @@ test('switching chats discards late plan content and reconnecting rechecks acces
       if (revoked) throw Object.assign(new Error('private error text'), { code: 'NOT_FOUND' });
       return params.session_id === 'original' ? snapshot : empty;
     }
-    if (method === 'contract_review.status') return new Promise((resolve) => { resolvePlan = resolve; });
+    if (method === 'contract_review.plan') return new Promise((resolve) => { resolvePlan = resolve; });
     assert.fail(`Unexpected method ${method}`);
   });
   try {
@@ -120,7 +120,7 @@ test('the timeline is mounted inside the ordinary native chat panel', () => {
 test('an authoritative revision conflict removes the stale confirm action and redacts details', async () => {
   const view = await mount(async (method) => {
     if (method === 'contract_review.snapshot') return snapshot;
-    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan };
+    if (method === 'contract_review.plan') return { messageId, status: 'plan_ready', plan };
     if (method === 'contract_review.confirm') throw Object.assign(new Error('private detail'), { code: 'REVISION_CONFLICT' });
     assert.fail(`Unexpected method ${method}`);
   });
@@ -194,7 +194,7 @@ test('notes an unassigned recommended specialty and prevents sending an incomple
   const view = await mount(async (method) => {
     calls.push(method);
     if (method === 'contract_review.snapshot') return snapshot;
-    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan: incomplete };
+    if (method === 'contract_review.plan') return { messageId, status: 'plan_ready', plan: incomplete };
     assert.fail(`Unexpected method ${method}`);
   });
   try {
@@ -204,5 +204,65 @@ test('notes an unassigned recommended specialty and prevents sending an incomple
     assert.ok(view.container.querySelector('[data-testid="contract-review-blocked"]'));
     assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
     assert.deepEqual(calls, ['contract_review.snapshot', 'contract_review.status']);
+  } finally { await view.close(); }
+});
+
+test('native edits use eligible candidates and the shown revision and survive reopening', async () => {
+  const updatedDigest = 'e'.repeat(64);
+  const legal = { ...plan.members[1], candidates: [
+    { id: 'legal-1', eligible: true }, { id: 'legal-2', eligible: true }, { id: 'blocked', eligible: false },
+  ] };
+  let current = { ...plan, members: [plan.members[0], legal] };
+  const calls = [];
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') return snapshot;
+    if (method === 'contract_review.plan') return { messageId, status: 'plan_ready', plan: current };
+    calls.push([method, params]);
+    if (method === 'contract_review.revise') {
+      current = { ...current, rev: 3, digest: updatedDigest,
+        members: [plan.members[0], { ...legal, selectedExpert: 'legal-2', reason: params.reason }] };
+      return { messageId, status: 'plan_ready', plan: current };
+    }
+    if (method === 'contract_review.confirm') {
+      current = { ...current, runId: 'run-3' };
+      return { messageId, runId: 'run-3', memberIds: ['m1', 'm2'] };
+    }
+    assert.fail(`Unexpected method ${method}`);
+  });
+  try {
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    await view.click('contract-review-choose-legal');
+    const select = view.container.querySelector('[data-testid="contract-review-edit-expert"]');
+    assert.deepEqual([...select.options].map((option) => option.value).filter(Boolean), ['legal-1', 'legal-2']);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-remove-legal"]'), null);
+    const save = view.container.querySelector('[data-testid="contract-review-edit-save"]');
+    assert.equal(save.disabled, true);
+    const reason = view.container.querySelector('[data-testid="contract-review-edit-reason"]');
+    await act(async () => {
+      select.value = 'legal-2';
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+      const setText = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setText.call(reason, '补充桥梁施工合同经验');
+      reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await view.click('contract-review-edit-save');
+    assert.deepEqual(calls, [['contract_review.revise', { session_id: 'original', messageId,
+      planId: 'p1', rev: 2, action: 'choose', specialty: 'legal', expert: 'legal-2', reason: '补充桥梁施工合同经验' }]]);
+    assert.match(view.container.textContent, /第 3 版/);
+    assert.match(view.container.textContent, /法务.*legal-2/);
+    await view.render('original', false);
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    assert.match(view.container.textContent, /第 3 版/);
+    await view.click(`contract-review-confirm-${messageId}`);
+    assert.deepEqual(calls[1], ['contract_review.confirm', { session_id: 'original', messageId,
+      planId: 'p1', rev: 3, digest: updatedDigest }]);
+    await view.render('original', false);
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    assert.match(view.container.textContent, /run-3/);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-choose-legal"]'), null);
+    assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
   } finally { await view.close(); }
 });
