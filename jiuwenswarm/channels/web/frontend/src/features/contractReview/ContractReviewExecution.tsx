@@ -153,6 +153,7 @@ function ExecutionGraph({ scope, planId, request, onDenied }: ExecutionActions &
                     {label(node)}
                   </Button>
                   <p>{t(`contractReview.roster.${memberStates.get(node.state ?? '') ?? 'unknown'}`)}</p>
+                  {node.reason && <p className="break-words text-text-muted">{node.reason}</p>}
                   {node.activeAttempt !== undefined && (
                     <p className="text-text-muted">{t(`${copy}.activeAttempt`, { attempt: node.activeAttempt })}</p>
                   )}
