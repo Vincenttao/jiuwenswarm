@@ -3,7 +3,6 @@
 
 import argparse
 import asyncio
-import inspect
 import logging
 import os
 import sys
