@@ -764,7 +764,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           if (snapshotQueued) {
             snapshotQueued = false;
             void loadSnapshot();
-          } else if (feed === null && (snapshot?.cards.length || (!snapshot && receipts.size))) {
+          } else if (feed === null && (refetchPending || snapshot?.cards.length || (!snapshot && receipts.size))) {
             const delay = snapshot ? snapshotPollDelayMs : pollDelayMs;
             snapshotTimer = window.setTimeout(() => void loadSnapshot(), delay);
           }
