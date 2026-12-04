@@ -159,6 +159,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             requests = []
             receipt = {"runId": "run-1", "memberIds": ["legal-1", "finance-1"]}
             project_access = True
+            expert_access = True
 
             def java_confirm(request):
                 self.assertEqual("POST", request.method)
@@ -210,9 +211,14 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual("no-store", response.headers["cache-control"])
                             self.assertEqual(dict(receipt, replay=replay, messageId=record.message_id),
                                              response.json()["data"])
+                        expert_access = False
+                        revoked = await client.post(path, headers=headers, json=confirmation)
+                        self.assertEqual(403, revoked.status_code, revoked.text)
+                        self.assertEqual("EXPERT_GRANT_REVOKED", revoked.json()["data"]["code"])
+                        self.assertNotIn("private expert", revoked.text)
                         project_access = False
                         self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
-                        self.assertEqual(4, len(requests))
+                        self.assertEqual(5, len(requests))
                         origin["project_id"] = "withdrawn"
                         self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
-                        self.assertEqual(4, len(requests))
+                        self.assertEqual(5, len(requests))
