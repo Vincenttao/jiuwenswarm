@@ -34,6 +34,8 @@ export type ContractReviewActivity = {
   memberState?: ReviewMemberState;
   operations: ReviewOperation[];
   opinion?: ReviewOpinion;
+  /** Set only when the authorized activity explicitly marks this attempt as retryable. */
+  retryable?: true;
 };
 
 export type ContractReviewRosterExpert = {
