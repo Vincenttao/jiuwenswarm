@@ -440,6 +440,63 @@ class ContractReviewCommandStore:
             )).fetchone() is not None
 
     @staticmethod
+    def read_native_supplement_decision(
+        path: Path, command: ContractReviewCommand, card_id: str,
+    ) -> tuple[NativeSupplementDecision, str, int, dict[str, str]] | None:
+        """Resolve an exact persisted decision and its original roster entry without writing."""
+        binding = native_intake_binding(command)
+        sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        if (binding is None or any(p.is_symlink() for p in (path.parent, path, *sidecars))
+                or not path.is_file()):
+            return None
+        project, _, plan_id, min_rev = binding
+        scope = (command.host_id, command.session_id, project)
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn, conn:
+            conn.execute("BEGIN")
+            if conn.execute("""
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contract_review_confirmation_imports'
+            """).fetchone() is None:
+                return None
+            imported = conn.execute("""
+                SELECT run_id FROM contract_review_confirmation_imports WHERE message_id = ?
+            """, (command.message_id,)).fetchone()
+            if imported is None:
+                return None
+            run_id = imported[0]
+            row = conn.execute("""
+                SELECT e.payload FROM contract_review_entities AS c
+                JOIN contract_review_events AS e USING (host_id, session_id, project_id, sequence)
+                WHERE c.host_id = ? AND c.session_id = ? AND c.project_id = ?
+                    AND c.kind = 'card' AND c.entity_id = ?
+                    AND e.kind = c.kind AND e.entity_id = c.entity_id AND e.status = 'applied' AND e.version = 1
+            """, (*scope, card_id)).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row[0])
+            decision = NativeSupplementDecision.parse(payload)
+            if decision is None:
+                return None
+            plan_rev = payload.get("planRev")
+            if (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647
+                    or card_id != decision.entity_id(run_id)
+                    or payload != decision.card_payload(command.message_id, plan_id, plan_rev, run_id)):
+                return None
+
+            member = conn.execute("""
+                SELECT payload FROM contract_review_events
+                WHERE host_id = ? AND session_id = ? AND project_id = ? AND event_id = ?
+                    AND kind = 'member' AND status IN ('applied', 'duplicate')
+            """, (*scope, _native_roster_event_id(command.message_id, "member", run_id, decision.member_id))).fetchone()
+            if member is None:
+                return None
+            payload = json.loads(member[0])
+            roster_entry = {key: payload.get(key) for key in ("memberId", "specialty", "expert")}
+            if (roster_entry["memberId"] != decision.member_id or not all(map(native_roster_text, roster_entry.values()))
+                    or payload != _native_roster_payload(command.message_id, plan_id, run_id, roster_entry)):
+                return None
+            return decision, run_id, plan_rev, roster_entry
+
+    @staticmethod
     def _backfill_intake_receipt_projections(conn: sqlite3.Connection) -> None:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS contract_review_command_migrations (
