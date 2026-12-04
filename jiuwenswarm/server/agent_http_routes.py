@@ -281,7 +281,11 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     from jiuwenswarm.server.runtime.session.contract_review_commands import (
         ContractReviewCommand,
         ContractReviewCommandStore,
+        native_intake_binding,
+        native_roster_entity_id,
+        native_roster_text,
     )
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
     from jiuwenswarm.server.runtime.session.contract_review_projection import read_review_snapshot_readonly
 
@@ -297,7 +301,9 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     if not session_id:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
 
-    def read_snapshot(project_id: str) -> tuple[dict[str, Any], list[tuple[ContractReviewCommand, str, int]]]:
+    def read_snapshot(project_id: str) -> tuple[
+        dict[str, Any], dict[str, tuple[ContractReviewCommand, str, int]], dict[str, str],
+    ]:
         public: dict[str, Any] = {"highSequence": 0, "members": [], "cards": [], "tasks": []}
         path = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
         sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
@@ -306,7 +312,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
-            return public, []
+            return public, {}, {}
         if not S_ISREG(mode):
             raise OSError("Invalid contract review database path")
 
@@ -338,7 +344,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     member, "member", coordinator, {"displayName": "Agent-Hub · 会审协调员"},
                 ))
 
-        checks = []
+        checks = {}
         for card in cards:
             refs = card.get("payload")
             if not isinstance(refs, dict):
@@ -356,53 +362,83 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
             if (not isinstance(command.target, dict) or command.branch != "intake"
                     or plan != (plan_id, rev) or command.receipt.get("intakeId") != intake_id):
                 raise ValueError("Contract review card does not match the intake receipt")
-            checks.append((command, *plan))
+            checks[message_id] = (command, *plan)
             public["cards"].append(public_entity(card, "card", f"{intake_id}:plan:{rev}", {
                 "messageId": command.message_id, "intakeId": intake_id, "planId": plan_id, "rev": rev,
             }))
-        if tasks or len(members) > len(public["members"]):
-            from jiuwenswarm.server.runtime.session.contract_review_commands import (
-                native_roster_entity_id,
-                native_roster_text,
-            )
-
-            plan_refs = {command.message_id: plan_id for command, plan_id, _ in checks}
-            imported = ContractReviewCommandStore.read_imported_runs(
-                path, host_id=host_id, actor_id=actor, session_id=session_id,
-            )
-            for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
-                for item in items:
-                    raw = item.get("payload")
-                    if not isinstance(raw, dict):
+        imported = ContractReviewCommandStore.read_imported_runs(
+            path, host_id=host_id, actor_id=actor, session_id=session_id,
+        ) if checks else {}
+        for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
+            for item in items:
+                raw = item.get("payload")
+                if not isinstance(raw, dict):
+                    continue
+                fields = {
+                    key: raw.get(key) for key in ("messageId", "planId", "runId", "memberId", "specialty", "expert")
+                }
+                if not all(native_roster_text(value) for value in fields.values()):
+                    continue
+                message_id, plan_id, run_id = fields["messageId"], fields["planId"], fields["runId"]
+                if message_id not in checks or checks[message_id][1] != plan_id or imported.get(message_id) != run_id:
+                    continue
+                entity_id = native_roster_entity_id(run_id, fields["memberId"])
+                if item.get("entity_id") != entity_id:
+                    continue
+                if kind == "task":
+                    if raw.get("state") != "PENDING_DISPATCH":
                         continue
-                    fields = {
-                        key: raw.get(key) for key in ("messageId", "planId", "runId", "memberId", "specialty", "expert")
-                    }
-                    if not all(native_roster_text(value) for value in fields.values()):
-                        continue
-                    message_id, plan_id, run_id = fields["messageId"], fields["planId"], fields["runId"]
-                    if plan_refs.get(message_id) != plan_id or imported.get(message_id) != run_id:
-                        continue
-                    entity_id = native_roster_entity_id(run_id, fields["memberId"])
-                    if item.get("entity_id") != entity_id:
-                        continue
-                    if kind == "task":
-                        if raw.get("state") != "PENDING_DISPATCH":
-                            continue
-                        fields["state"] = "PENDING_DISPATCH"
-                    public[bucket].append(public_entity(item, kind, entity_id, fields))
-        return public, checks
+                    fields["state"] = "PENDING_DISPATCH"
+                public[bucket].append(public_entity(item, kind, entity_id, fields))
+        return public, checks, imported
 
     try:
         with bind_control_tenant(agent_request):
             project_id = await resolve_native_source_context(actor, session_id)
-            public, checks = await asyncio.to_thread(read_snapshot, project_id)
-            for command, plan_id, rev in checks:
-                status = await _verify_native_review_plan(command, plan_id, rev)
-                if status == 404:
-                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
-                if status != 200:
+            public, checks, imported = await asyncio.to_thread(read_snapshot, project_id)
+            rosters: dict[str, dict[str, tuple[str, str]]] = {}
+            for member in public["members"]:
+                payload = member["payload"]
+                if "messageId" in payload:
+                    rosters.setdefault(payload["messageId"], {})[payload["memberId"]] = (
+                        payload["specialty"], payload["expert"],
+                    )
+
+            by_message = {}
+            for message_id, (command, plan_id, rev) in checks.items():
+                if message_id not in imported:
+                    status = await _verify_native_review_plan(command, plan_id, rev)
+                    if status != 200:
+                        if status == 404:
+                            return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                    continue
+
+                # The latest scoped GET both checks ACL and supplies live confirmation evidence.
+                binding = native_intake_binding(command)
+                if binding is None:
                     return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                result = await _request_native_review_plan(command, plan_id)
+                status = result if isinstance(result, int) else result.status_code
+                if status in (401, 403, 404):
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                if isinstance(result, int) or status != 200:
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                plan = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
+                proof = _parse_confirmation(plan, command, binding)
+                if proof is None or proof[0] != imported[message_id]:
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                roster = rosters.get(message_id, {})
+                if {m["memberId"]: (m["specialty"], m["expert"]) for m in proof[1]} != roster:
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                by_message[message_id] = _public_native_review_activity(plan["confirmation"].get("activity"), roster)
+
+            for task in public["tasks"]:
+                payload = task["payload"]
+                message_id, member_id = payload["messageId"], payload["memberId"]
+                activity = by_message.get(message_id, {}).get(member_id)
+                if activity is not None and rosters[message_id][member_id] == (payload["specialty"], payload["expert"]):
+                    payload["activity"] = activity
             # A session can be archived or rebound while Java checks its plans.
             await resolve_native_source_context(actor, session_id, expected_project=project_id)
         return respond(public)
@@ -411,6 +447,77 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     except Exception as exc:
         logger.warning("Native contract review snapshot unavailable (%s)", type(exc).__name__)
         return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+
+_NATIVE_REVIEW_MEMBER_STATES = (
+    "PENDING_DISPATCH", "DISPATCHING", "PENDING_VERIFICATION", "DISPATCH_FAILED", "IN_REVIEW", "DELIVERED",
+)
+_NATIVE_REVIEW_OPERATION_STATES = (
+    "PENDING_DISPATCH", "DISPATCHING", "PENDING_VERIFICATION", "ACCEPTED", "DISPATCH_FAILED",
+)
+_NATIVE_REVIEW_OPINION_STATES = ("ACCEPTED", "PENDING_REVIEW", "REJECTED")
+_NATIVE_REVIEW_OPINION_REASONS = (
+    "INVALID_CITATION", "MISSING_CITATION", "CITATION_OUT_OF_RANGE", "MATERIAL_VERSION_MISMATCH", "MISSING_EVIDENCE",
+)
+
+
+def _public_native_review_activity(
+    activity: object, roster: dict[str, tuple[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Project only live evidence for the already verified, durable roster."""
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_roster_text
+
+    if not isinstance(activity, list):
+        return {}
+    members: dict[str, dict[str, Any] | None] = {}
+    for row in activity:
+        if not isinstance(row, dict):
+            continue
+        member_id, attempt, member_state = row.get("memberId"), row.get("attempt"), row.get("memberState")
+        if not isinstance(member_id, str) or member_id not in roster:
+            continue
+        # Do not choose arbitrarily between conflicting rows for the same member.
+        if member_id in members:
+            members[member_id] = None
+            continue
+        raw_operations = row.get("operations")
+        if (type(attempt) is not int or attempt < 1 or member_state not in _NATIVE_REVIEW_MEMBER_STATES
+                or not isinstance(raw_operations, list)):
+            members[member_id] = None
+            continue
+
+        operations: dict[str, dict[str, Any] | None] = {}
+        for operation in raw_operations:
+            if not isinstance(operation, dict):
+                continue
+            key, action, op_attempt, state = (operation.get(field) for field in (
+                "operationKey", "action", "attempt", "state",
+            ))
+            if (not native_roster_text(key) or action not in ("admit", "resume")
+                    or type(op_attempt) is not int or op_attempt != attempt
+                    or state not in _NATIVE_REVIEW_OPERATION_STATES):
+                continue
+            if key in operations:
+                operations[key] = None
+                continue
+            entry = {"operationKey": key, "action": action, "attempt": op_attempt, "state": state}
+            if state == "ACCEPTED" and native_roster_text(operation.get("taskId")):
+                entry["taskId"] = operation["taskId"]
+            operations[key] = entry
+
+        evidence = {
+            "memberId": member_id, "attempt": attempt, "memberState": member_state,
+            "operations": [entry for entry in operations.values() if entry is not None],
+        }
+        opinion = row.get("opinion")
+        if isinstance(opinion, dict):
+            state, revision = opinion.get("state"), opinion.get("revision")
+            if state in _NATIVE_REVIEW_OPINION_STATES and type(revision) is int and revision > 0:
+                evidence["opinion"] = {"state": state, "revision": revision}
+                if opinion.get("reasonCode") in _NATIVE_REVIEW_OPINION_REASONS:
+                    evidence["opinion"]["reasonCode"] = opinion["reasonCode"]
+        members[member_id] = evidence
+    return {member_id: evidence for member_id, evidence in members.items() if evidence is not None}
 
 
 def _register_declared_routes(app: FastAPI, app_services: AppServices) -> None:
