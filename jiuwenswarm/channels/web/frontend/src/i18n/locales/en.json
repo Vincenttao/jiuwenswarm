@@ -165,12 +165,30 @@
       "scope": "Batch {{runId}} · Attempt {{attempt}} · Request {{requestId}}",
       "reply": "Reply to supplement request",
       "attachment": "This PDF will be submitted as an attachment. It will not replace the contract text.",
+      "pending": "The owner will decide how to use this PDF. Submitting it will not replace the contract text.",
+      "usage": "Supplement usage",
+      "asAttachment": "As an attachment",
+      "deferUsage": "Let the owner decide",
       "chooseFile": "Choose supplement PDF",
       "invalidFiles": "Choose one valid PDF no larger than 32 MiB.",
       "send": "Submit supplement",
       "sending": "Submitting supplement…",
       "submitted": "Supplement submitted",
-      "receiptUnknown": "Submission could not be confirmed. Retry the same supplement request with the same PDF."
+      "receiptUnknown": "Submission could not be confirmed. Retry the same request with the same PDF and usage choice."
+    },
+    "supplementDecision": {
+      "pending": "Waiting for the owner to decide how to use the supplement",
+      "completed": "Supplement usage confirmed",
+      "source": "Requesting member: {{memberId}} ({{expert}})",
+      "material": "Material {{materialId}} · Version {{version}}",
+      "attachment": "Use as an attachment",
+      "revision": "Use to revise the contract text",
+      "revisionHint": "Confirming a revision will update the contract text and freeze the original batch.",
+      "reason": "Reason for this decision (required)",
+      "confirm": "Submit usage decision",
+      "attachmentOutcome": "Supplement confirmed as an attachment. The contract text is unchanged.",
+      "revisionOutcome": "Contract text updated to {{version}}. The original batch is frozen.",
+      "error": "The supplement usage decision could not be confirmed. Check the current card before retrying."
     },
     "submission": {
       "chooseFiles": "Choose review PDFs",
