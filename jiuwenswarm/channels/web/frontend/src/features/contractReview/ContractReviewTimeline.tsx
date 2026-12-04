@@ -97,7 +97,12 @@ function isAccessError(code: unknown): boolean {
 }
 
 function isConflict(code: unknown): boolean {
-  return code === 'CONFLICT' || code === 'PLAN_CONFLICT';
+  return (
+    code === 'CONFLICT' ||
+    code === 'PLAN_CONFLICT' ||
+    code === 'REVISION_CONFLICT' ||
+    code === 'SELECTION_STALE'
+  );
 }
 
 export function ContractReviewTimeline({ sessionId, connected, request }: TimelineProps) {
