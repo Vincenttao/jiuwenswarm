@@ -203,7 +203,7 @@ test('notes an unassigned recommended specialty and prevents sending an incomple
     assert.match(view.container.textContent, /造价.*未选定/);
     assert.ok(view.container.querySelector('[data-testid="contract-review-blocked"]'));
     assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
-    assert.deepEqual(calls, ['contract_review.snapshot', 'contract_review.status']);
+    assert.deepEqual(calls, ['contract_review.snapshot', 'contract_review.plan']);
   } finally { await view.close(); }
 });
 
