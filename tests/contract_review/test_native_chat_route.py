@@ -214,7 +214,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(current, reopened.json()["data"]["plan"])
                         stale = await client.patch(path, headers=headers, json=body)
                         self.assertEqual(409, stale.status_code, stale.text)
-                        self.assertEqual({"code": "REVISION_CONFLICT"}, stale.json()["data"])
+                        self.assertEqual("REVISION_CONFLICT", stale.json()["error"]["code"])
                         self.assertNotIn("private", stale.text)
 
     async def test_only_the_originating_session_can_confirm_a_plan_and_replay_the_java_receipt(self):
