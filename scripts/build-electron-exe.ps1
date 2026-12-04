@@ -479,6 +479,18 @@ if ($GatewayWheelOverride) {
     }
 }
 
+# ── 产物输出目录 ──────────────────────────────────────────────────────────────
+# 默认沿用仓库 dist；Gateway wheel 覆盖构建写入独立子目录，避免覆盖正式构建
+# 可复用的后端（dist\<dist_dir_name>）与正式安装包。子目录保持相对路径，既能
+# 原样传给 Inno Setup（/DElectronDistSubdir），也仍然落在既有 SUBST 项目根之下。
+$ElectronDistSubdir = "dist"
+$DistributionRoot = Join-Path $ProjectRoot $ElectronDistSubdir
+if ($GatewayWheelOverride) {
+    $ElectronDistSubdir = "dist\native-gateway-wheel-test"
+    $DistributionRoot = Join-Path $ProjectRoot "dist\native-gateway-wheel-test"
+    Write-Host "[gateway-wheel] Isolated distribution root: $DistributionRoot" -ForegroundColor Yellow
+}
+
 # Keep the architecture override process-local, verify the value Python-backed
 # dependencies will observe, and let every packaging child process inherit it.
 $MachineOutput = & uv run --no-project --python 3.11 python -c "import platform; print(platform.machine())"
