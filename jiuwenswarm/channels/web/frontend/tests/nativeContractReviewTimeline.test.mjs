@@ -186,3 +186,23 @@ test('reload restores recent receipt IDs and shows the scanned PDF page when int
     assert.doesNotMatch(view.container.textContent, /private path/);
   } finally { await view.close(); window.localStorage.clear(); }
 });
+
+test('notes an unassigned recommended specialty and prevents sending an incomplete plan', async () => {
+  const incomplete = { ...plan, members: [...plan.members,
+    { specialty: 'cost', selectedExpert: null, requiredByPolicy: false, reason: null, evidence: [] }] };
+  const calls = [];
+  const view = await mount(async (method) => {
+    calls.push(method);
+    if (method === 'contract_review.snapshot') return snapshot;
+    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan: incomplete };
+    assert.fail(`Unexpected method ${method}`);
+  });
+  try {
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    assert.match(view.container.textContent, /造价.*未选定/);
+    assert.ok(view.container.querySelector('[data-testid="contract-review-blocked"]'));
+    assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
+    assert.deepEqual(calls, ['contract_review.snapshot', 'contract_review.status']);
+  } finally { await view.close(); }
+});
