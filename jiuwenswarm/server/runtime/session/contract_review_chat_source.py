@@ -78,9 +78,19 @@ def _attachments(value: Any, *, require_contract: bool = True) -> list[dict[str,
         refs.add(ref)
         names.add(name.casefold())
         files.append({"fileRef": ref, "filename": name, "role": role})
-    if sum(item["role"] == "contract" for item in files) != 1:
+    if require_contract and sum(item["role"] == "contract" for item in files) != 1:
         raise ValueError("Exactly one contract PDF is required")
     return files
+
+
+def _supplement_file(value: Any, role: Any, usage: Any) -> dict[str, str]:
+    if usage not in ("attachment", "pending"):
+        raise ValueError("Invalid supplement usage decision")
+    files = _attachments(value, require_contract=False)
+    if (len(files) != 1 or files[0]["role"] != role
+            or not contract_review_upload.is_digest_ref(files[0]["fileRef"])):
+        raise ValueError("A single managed PDF with the requested role is required")
+    return files[0]
 
 
 def _is_managed_upload(file_ref: str, filename: str) -> bool:
@@ -134,6 +144,23 @@ async def admit_native_chat(
     submission_key, content = review.get("submissionKey"), params.get("query")
     if not _token(submission_key) or not _text(content, _MAX_CONTENT):
         raise ValueError("Invalid contract review submission key or content")
+
+    if "replyTo" in review:
+        from .contract_review_supplement_reply import resolve_supplement_reply
+
+        def submit_reply(source_session: str, source_project: str) -> ContractReviewCommand:
+            target, replay = resolve_supplement_reply(
+                store.path, host_id=host_id, actor=actor, session_id=source_session, project=source_project,
+                reply_to=review["replyTo"], submission_key=submission_key,
+            )
+            usage = review.get("usageDecision")
+            file = _supplement_file(review.get("files"), target["role"], usage)
+            if not replay:
+                _require_managed_upload(source_session, actor, source_project, file["fileRef"], file["filename"])
+            message = {"content": content, "usageDecision": usage, "files": [file]}
+            return store.submit(host_id, actor, source_session, submission_key, "supplement", message, target)
+
+        return await with_native_source_lock(actor, session_id, submit_reply, expected_project=project)
 
     files = _attachments(review.get("files"))
     message = {"content": content, "files": files}
