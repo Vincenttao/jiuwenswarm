@@ -337,6 +337,14 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         ),
         remove: removeReceiptAndCard,
       });
+      const roster: ContractReviewRosterMember[] = [];
+      if (snapshot?.cards.length) {
+        if (snapshot.coordinator) {
+          roster.push({ kind: 'coordinator', key: reviewCoordinatorId, displayName: snapshot.coordinator });
+        }
+        roster.push(...snapshot.experts);
+      }
+      publishContractReviewRoster(sessionId, roster);
     }
 
     function removeReceiptAndCard(messageId: string) {
@@ -345,7 +353,13 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       window.clearTimeout(receipts.get(messageId)?.timer);
       receipts.delete(messageId);
       updateStorage((ids) => ids.filter((id) => id !== messageId));
-      if (snapshot) snapshot = { ...snapshot, cards: snapshot.cards.filter((card) => card.messageId !== messageId) };
+      if (snapshot) {
+        snapshot = {
+          ...snapshot,
+          cards: snapshot.cards.filter((card) => card.messageId !== messageId),
+          experts: snapshot.experts.filter((member) => member.messageId !== messageId),
+        };
+      }
       publish();
     }
 
