@@ -692,7 +692,7 @@ if (-not (Test-Path -LiteralPath $ElectronExe -PathType Leaf)) {
 Write-Host "  Electron: $ElectronExe" -ForegroundColor Gray
 
 # ── 4. PyInstaller: build backend exe ─────────────────────────────────────────
-$BackendDist = Join-Path $ProjectRoot "dist\$BuildDistDirName"
+$BackendDist = Join-Path $DistributionRoot $BuildDistDirName
 if ($FrontendOnly) {
     Write-Host "`n[4/6] Skipping PyInstaller (FrontendOnly)" -ForegroundColor Gray
 } elseif ($ReuseBackend -and (Test-Path (Join-Path $BackendDist $BuildExecutableNameWindows))) {
