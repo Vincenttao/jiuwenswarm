@@ -239,21 +239,34 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
                         unauthorized.clear()
 
-                # A second host lifespan over the same DB cannot duplicate a member/task or advance the feed.
-                async with app.router.lifespan_context(app):
-                    await asyncio.sleep(0.6)
-                    self.assertEqual(recovered, snapshot("original"))
+                import_confirmation = ContractReviewCommandStore.import_native_confirmation
+                report_acks = []
 
-                    # A report can be committed after its roster import and while nobody is in the chat.
-                    plans["p1"]["confirmation"]["reports"] = [
-                        {"revision": 1, "digest": "c" * 64, "private": "must-not-be-stored"},
-                    ]
-                    plans["p3"]["confirmation"]["reports"] = [{"revision": 1, "digest": "d" * 64}]
-                    async with asyncio.timeout(4):
-                        while len(snapshot("original")["cards"]) == len(recovered["cards"]):
-                            await asyncio.sleep(0.02)
+                def lose_first_report_ack(owner, command, run_id, members, **kwargs):
+                    result = import_confirmation(owner, command, run_id, members, **kwargs)
+                    if run_id == "run-1" and kwargs.get("reports"):
+                        report_acks.append(run_id)
+                        if len(report_acks) == 1:
+                            raise ConnectionError("simulated lost acknowledgment after report card commit")
+                    return result
+
+                # A second host lifespan over the same DB cannot duplicate a member/task or advance the feed.
+                with patch.object(ContractReviewCommandStore, "import_native_confirmation", lose_first_report_ack):
+                    async with app.router.lifespan_context(app):
+                        await asyncio.sleep(0.6)
+                        self.assertEqual(recovered, snapshot("original"))
+
+                        # A report can be committed after its roster import and while nobody is in the chat.
+                        plans["p1"]["confirmation"]["reports"] = [
+                            {"revision": 1, "digest": "c" * 64, "private": "must-not-be-stored"},
+                        ]
+                        plans["p3"]["confirmation"]["reports"] = [{"revision": 1, "digest": "d" * 64}]
+                        async with asyncio.timeout(4):
+                            while len(report_acks) < 2 or len(snapshot("original")["cards"]) == len(recovered["cards"]):
+                                await asyncio.sleep(0.02)
 
                 published = snapshot("original")
+                self.assertEqual(recovered["highSequence"] + 1, published["highSequence"])
                 matching = [card for card in published["cards"] if card["payload"].get("runId") == "run-1"]
                 self.assertEqual(1, len(matching))
                 self.assertEqual("run-1:report:1", matching[0]["entity_id"])
