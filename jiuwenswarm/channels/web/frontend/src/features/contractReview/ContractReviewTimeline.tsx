@@ -16,8 +16,12 @@ interface PlanRef {
   rev: number;
 }
 
-interface ReviewMember {
+interface SpecialtyCandidates {
   specialty: string;
+  candidates: string[];
+}
+
+interface ReviewMember extends SpecialtyCandidates {
   selectedExpert: string | null;
   requiredByPolicy: boolean;
   reason: string | null;
@@ -25,15 +29,20 @@ interface ReviewMember {
 }
 
 interface ReviewPlan {
+  rev: number;
   digest: string | null;
   instruction: string;
   members: ReviewMember[];
+  additions: SpecialtyCandidates[];
 }
 
 type CardState =
   | { kind: 'closed' | 'loading' | 'conflict' | 'error' }
-  | { kind: 'open'; plan: ReviewPlan; confirmable: boolean; pending?: boolean; failed?: boolean }
+  | { kind: 'open'; plan: ReviewPlan; confirmable: boolean; pending?: 'confirm' | 'revise'; failed?: 'confirm' | 'revise' }
   | { kind: 'accepted'; plan: ReviewPlan; runId: string };
+
+type EditAction = 'choose' | 'remove' | 'add';
+type PlanEdit = { action: EditAction; specialty: string; expert: string; reason: string };
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
