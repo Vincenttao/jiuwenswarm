@@ -52,7 +52,7 @@ def _pdf_name(value: Any) -> bool:
         _text(value, 255) and len(value) > 4 and value.lower().endswith(".pdf")
         and value == value.strip()
         and not any(c in '/\\:<>"|?*' or ord(c) < 32 or ord(c) == 127 for c in value)
-        and upload_storage.safe_upload_filename(value) == value
+        and upload_storage.safe_upload_filename(value, fallback="") == value
     )
 
 
