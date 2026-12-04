@@ -203,7 +203,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual([], requests)
                         stale = await client.post(path, headers=headers, json=dict(confirmation, rev=1))
                         self.assertEqual(409, stale.status_code, stale.text)
-                        self.assertEqual("REVISION_CONFLICT", stale.json()["data"]["code"])
+                        self.assertEqual("REVISION_CONFLICT", stale.json()["error"]["code"])
                         self.assertNotIn("private", stale.text)
                         for status, replay in ((201, False), (200, True)):
                             response = await client.post(path, headers=headers, json=confirmation)
@@ -214,7 +214,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         expert_access = False
                         revoked = await client.post(path, headers=headers, json=confirmation)
                         self.assertEqual(403, revoked.status_code, revoked.text)
-                        self.assertEqual("EXPERT_GRANT_REVOKED", revoked.json()["data"]["code"])
+                        self.assertEqual("EXPERT_GRANT_REVOKED", revoked.json()["error"]["code"])
                         self.assertNotIn("private expert", revoked.text)
                         project_access = False
                         self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
