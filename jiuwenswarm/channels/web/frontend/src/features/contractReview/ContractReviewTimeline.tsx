@@ -772,7 +772,9 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       )}
       {state.kind === 'open' && (missingSpecialist || !validDigest || !state.confirmable) && (
         <p className="text-warn" role="status" data-testid="contract-review-blocked">
-          {missingSpecialist ? t('contractReview.missingSpecialist') : t('contractReview.invalidPlan')}
+          {state.plan.pendingDecisions.size > 0
+            ? t('contractReview.pendingDecisions')
+            : missingSpecialist ? t('contractReview.missingSpecialist') : t('contractReview.invalidPlan')}
         </p>
       )}
       {state.kind === 'open' && state.confirmable && validDigest && !missingSpecialist && (
