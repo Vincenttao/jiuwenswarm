@@ -434,8 +434,16 @@ async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
     token = await authorize_native_intake(command, signing_key)
     path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}/revisions/{rev}"
     try:
-        async with _native_review_http_client(base_url) as client:
-            result = await client.get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+        url = httpx.URL(base_url).join(path)
+        if url.scheme not in ("http", "https") or not url.host:
+            return 503
+        client_scope = _native_review_http_client()
+        if isinstance(client_scope, httpx.AsyncClient):
+            client_scope = nullcontext(client_scope)
+        async with client_scope as client:
+            result = await client.get(
+                url, headers={"Authorization": f"Bearer {token}"}, auth=None, follow_redirects=False,
+            )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
     if result.status_code in (401, 403, 404):
