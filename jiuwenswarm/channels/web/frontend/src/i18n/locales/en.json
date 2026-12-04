@@ -58,7 +58,7 @@
       "outstanding": "Report still waiting for: {{members}}",
       "noOutstanding": "No outstanding member deliveries",
       "dependencies": "View node dependencies",
-      "dependency": "{{from}} → {{to}}",
+      "dependency": "{{to}} depends on {{from}}",
       "trace": "Execution trace for member {{memberId}}",
       "selectAttempt": "Select execution attempt",
       "chooseAttempt": "Choose an attempt",
