@@ -6,6 +6,7 @@ import { webRequest } from '../../services/webClient';
 import { ContractReviewExecution } from './ContractReviewExecution';
 import { ContractReviewMemberRetry } from './ContractReviewMemberRetry';
 import { ContractReviewOpinion } from './ContractReviewOpinion';
+import { ContractReviewOpinionConflicts } from './ContractReviewOpinionConflicts';
 import type { ExecutionRequest } from './contractReviewExecutionModel';
 import {
   useContractReviewRoster,
