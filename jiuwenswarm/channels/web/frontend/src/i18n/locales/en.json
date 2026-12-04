@@ -142,6 +142,18 @@
       "cost": "Cost",
       "construction-management": "Construction Management"
     },
+    "retry": {
+      "open": "Retry attempt {{attempt}} delivery",
+      "close": "Cancel retry",
+      "hint": "Queues a retry of failed attempt {{attempt}} only; no other attempt is redispatched.",
+      "reason": "Reason for the retry (required, up to 4096 characters)",
+      "submit": "Submit retry",
+      "submitting": "Submitting retry…",
+      "receipt": "Retry queued: attempt {{attempt}} (from failed attempt {{priorAttempt}}).",
+      "queuedNote": "This is only a queued receipt. The new attempt and member status follow the member list.",
+      "failed": "The retry request could not be confirmed. Resubmit with the same reason; the server deduplicates by attempt.",
+      "conflict": "This member's delivery state has changed, so the retry was rejected. Wait for the member status to refresh, then open the retry again."
+    },
     "unassigned": "Not selected",
     "page": "Page {{page}}",
     "confirm": "Confirm review plan",
