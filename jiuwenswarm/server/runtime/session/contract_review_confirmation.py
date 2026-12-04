@@ -24,9 +24,8 @@ def _parse_confirmation(
     plan: object, command: ContractReviewCommand, binding: tuple[str, str, str, int],
 ) -> tuple[str, list[dict[str, str]]] | None:
     project, intake_id, plan_id, min_rev = binding
-    # The signed GET binds the project; any explicit project field must agree.
     if (not isinstance(plan, dict) or plan.get("planId") != plan_id or plan.get("intakeId") != intake_id
-            or plan.get("project", project) != project or plan.get("projectId", project) != project):
+            or plan.get("project") != command.target["project"] or plan.get("projectId", project) != project):
         return None
     rev, run_id, digest = plan.get("rev"), plan.get("runId"), plan.get("digest")
     if (type(rev) is not int or not min_rev <= rev <= 2_147_483_647 or not native_roster_text(run_id)
