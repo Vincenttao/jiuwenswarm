@@ -196,6 +196,43 @@ def upsert_review_event_in_transaction(
     return _ack(status, sequence)
 
 
+def _read_snapshot(conn: sqlite3.Connection, scope: _Scope) -> dict[str, Any]:
+    high_sequence = _high_sequence(conn, scope)
+    rows = conn.execute("""
+        SELECT e.kind, e.entity_id, e.version, e.payload, e.sequence
+        FROM contract_review_entities AS c
+        JOIN contract_review_events AS e USING (host_id, session_id, project_id, sequence)
+        WHERE c.host_id = ? AND c.session_id = ? AND c.project_id = ?
+        ORDER BY c.sequence
+    """, scope).fetchall()
+    buckets: dict[str, list[dict[str, Any]]] = {bucket: [] for bucket in _BUCKETS.values()}
+    for row in rows:
+        buckets[_BUCKETS[row["kind"]]].append(_event(row))
+    return {"highSequence": high_sequence, **buckets}
+
+
+def read_review_snapshot_readonly(
+    path: str | Path, *, host_id: str, session_id: str, project_id: str,
+) -> dict[str, Any]:
+    """Read an existing database without initializing or backfilling its projection."""
+    scope = _scope(host_id, session_id, project_id)
+    uri = f"{Path(path).absolute().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=30.0)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        schema = conn.execute("""
+            SELECT type, name FROM sqlite_master
+            WHERE name IN (
+                'contract_review_commands', 'contract_review_events',
+                'contract_review_entities', 'contract_review_event_conflicts'
+            )
+        """).fetchall()
+        if {(row["type"], row["name"]) for row in schema} == {("table", "contract_review_commands")}:
+            # The command-store consumer owns the one-time projection backfill.
+            return {"highSequence": 0, **{bucket: [] for bucket in _BUCKETS.values()}}
+        return _read_snapshot(conn, scope)
+
+
 class ContractReviewProjectionStore:
     """Store ordered review state for scopes explicitly resolved by the caller."""
 
@@ -249,18 +286,7 @@ class ContractReviewProjectionStore:
         """Return the current entities and feed high-water mark from one snapshot."""
         scope = _scope(host_id, session_id, project_id)
         with self._transaction() as conn:
-            high_sequence = _high_sequence(conn, scope)
-            rows = conn.execute("""
-                SELECT e.kind, e.entity_id, e.version, e.payload, e.sequence
-                FROM contract_review_entities AS c
-                JOIN contract_review_events AS e USING (host_id, session_id, project_id, sequence)
-                WHERE c.host_id = ? AND c.session_id = ? AND c.project_id = ?
-                ORDER BY c.sequence
-            """, scope).fetchall()
-        buckets: dict[str, list[dict[str, Any]]] = {bucket: [] for bucket in _BUCKETS.values()}
-        for row in rows:
-            buckets[_BUCKETS[row["kind"]]].append(_event(row))
-        return {"highSequence": high_sequence, **buckets}
+            return _read_snapshot(conn, scope)
 
     def read_review_events(
         self, *, host_id: str, session_id: str, project_id: str, after: int, limit: int,
