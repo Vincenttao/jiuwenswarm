@@ -1,4 +1,5 @@
 """Crash and replay tests for WorkSwarm's native contract review commands."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -66,3 +67,27 @@ os._exit(77)
             self.assertNotEqual(original.message_id,
                                 store.submit("desktop", "another", "chat-a", "one", "supplement", message, target).message_id)
             self.assertEqual(target, store.claim(now=10, lease_seconds=5).target)
+
+
+    def test_parallel_submitters_and_claimants_share_one_durable_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "review.sqlite"
+            message = {"files": ["pdf"], "content": "审查合同"}
+            target = {"project": "bridge"}
+
+            def submit(_):
+                return ContractReviewCommandStore(path).submit(
+                    "desktop", "owner", "chat", "one", "intake", message, target
+                )
+
+            def claim(_):
+                return ContractReviewCommandStore(path).claim(now=10, lease_seconds=5)
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                submitted = list(pool.map(submit, range(8)))
+                claimed = [command for command in pool.map(claim, range(8)) if command is not None]
+            self.assertEqual(1, len({command.message_id for command in submitted}))
+            self.assertEqual(1, len(claimed))
+            self.assertEqual(submitted[0].message_id, claimed[0].message_id)
+            store = ContractReviewCommandStore(path)
+            self.assertFalse(store.complete(claimed[0].message_id, claimed[0].lease_token, {"intakeId": "late"}, now=16))
