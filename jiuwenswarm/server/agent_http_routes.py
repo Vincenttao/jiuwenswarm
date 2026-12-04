@@ -423,7 +423,7 @@ def _native_review_http_client():
     return owned_client()
 
 
-async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
+async def _request_native_review_plan(command: Any, plan_id: str, rev: int, *, digest: str | None = None):
     import os
     from contextlib import nullcontext
     from urllib.parse import quote
@@ -440,25 +440,32 @@ async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
     if project in (".", "..") or plan_id in (".", ".."):
         return 404
     token = await authorize_native_intake(command, signing_key)
-    project_segment, plan_segment, revision_segment = (
-        quote(segment, safe="") for segment in (project, plan_id, str(rev))
-    )
-    path = f"/v1/projects/{project_segment}/plans/{plan_segment}/revisions/{revision_segment}"
     try:
         base = httpx.URL(base_url)
         if (base.scheme not in ("http", "https") or not base.host
                 or base.userinfo or base.query or base.fragment):
             return 503
+        path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}"
+        path += f"/revisions/{quote(str(rev), safe='')}" if digest is None else "/confirm"
         url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + path.encode("ascii"))
+        headers = {"Authorization": f"Bearer {token}"}
         client_scope = _native_review_http_client()
         if isinstance(client_scope, httpx.AsyncClient):
             client_scope = nullcontext(client_scope)
         async with client_scope as client:
-            result = await client.get(
-                url, headers={"Authorization": f"Bearer {token}"}, auth=None, follow_redirects=False,
+            if digest is None:
+                return await client.get(url, headers=headers, auth=None, follow_redirects=False)
+            return await client.post(
+                url, json={"rev": rev, "digest": digest}, headers=headers, auth=None, follow_redirects=False,
             )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
+
+
+async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
+    result = await _request_native_review_plan(command, plan_id, rev)
+    if isinstance(result, int):
+        return result
     if result.status_code in (403, 404):
         return 404
     return 200 if result.status_code == 200 else 503
@@ -594,8 +601,9 @@ async def _runtime_contract_review_confirm(
         return respond({"code": "INVALID_REQUEST"}, 400)
     plan_id, shown_rev, shown_digest = body["planId"], body["rev"], body["digest"]
     if (not isinstance(plan_id, str) or not plan_id.strip()
-            or type(shown_rev) is not int or shown_rev < 1
-            or not isinstance(shown_digest, str) or not shown_digest.strip()):
+            or type(shown_rev) is not int or not 1 <= shown_rev <= 2_147_483_647
+            or not isinstance(shown_digest, str) or len(shown_digest) != 64
+            or any(char not in "0123456789abcdef" for char in shown_digest)):
         return respond({"code": "INVALID_REQUEST"}, 400)
 
     command = await _lookup_native_review_command(agent_request, message_id)
@@ -612,7 +620,7 @@ async def _runtime_contract_review_confirm(
     # Java compares the exact revision and digest shown to the caller.
     try:
         with bind_control_tenant(agent_request):
-            payload, status = await _forward_native_review_confirmation(command, shown_rev, shown_digest)
+            payload, status = await _forward_native_review_confirmation(command, plan_id, shown_rev, shown_digest)
     except PermissionError:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
     except (OSError, ValueError):
@@ -621,10 +629,40 @@ async def _runtime_contract_review_confirm(
 
 
 async def _forward_native_review_confirmation(
-    command: Any, shown_rev: int, shown_digest: str,
+    command: Any, plan_id: str, shown_rev: int, shown_digest: str,
 ) -> tuple[dict[str, Any], int]:
-    """Fail closed until Java confirmation delegation is available."""
-    return _NATIVE_REVIEW_UNAVAILABLE, 503
+    result = await _request_native_review_plan(command, plan_id, shown_rev, digest=shown_digest)
+    status = result if isinstance(result, int) else result.status_code
+    if status == 404:
+        return _NATIVE_REVIEW_NOT_FOUND, 404
+    if status == 422:
+        return {"code": "INVALID_CONFIRMATION"}, 422
+    if status not in (200, 201, 403, 409):
+        return _NATIVE_REVIEW_UNAVAILABLE, 503
+
+    try:
+        body = result.json()
+    except (ValueError, RecursionError):
+        body = None
+    if status == 403:
+        if isinstance(body, dict) and body.get("code") == "EXPERT_GRANT_REVOKED":
+            return {"code": "EXPERT_GRANT_REVOKED"}, 403
+        return _NATIVE_REVIEW_NOT_FOUND, 404
+    if not isinstance(body, dict):
+        return _NATIVE_REVIEW_UNAVAILABLE, 503
+    if status == 409:
+        code = body.get("code")
+        if code not in ("REVISION_CONFLICT", "SELECTION_STALE", "PLAN_CONFIRMED", "MATERIAL_CONFLICT"):
+            code = "CONFIRMATION_CONFLICT"
+        return {"code": code}, 409
+
+    run_id, member_ids, replay = body.get("runId"), body.get("memberIds"), body.get("replay")
+    if (not isinstance(run_id, str) or not run_id.strip()
+            or not isinstance(member_ids, list) or not member_ids
+            or any(not isinstance(member_id, str) or not member_id.strip() for member_id in member_ids)
+            or type(replay) is not bool or replay != (status == 200)):
+        return _NATIVE_REVIEW_UNAVAILABLE, 503
+    return {"runId": run_id, "memberIds": member_ids, "replay": replay, "messageId": command.message_id}, status
 
 
 async def _runtime_contract_review(
