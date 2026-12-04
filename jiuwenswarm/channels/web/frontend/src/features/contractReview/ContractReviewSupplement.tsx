@@ -83,8 +83,8 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
   }
 
   async function submit(card: SupplementCard) {
-    const isCurrent = () => mounted.current && canReply(card);
-    if (busy.current || card.key !== selected || submitted.has(card.key) || !isCurrent()) return;
+    const isCurrent = () => mounted.current && activeTarget.current === card.key && canReply(card);
+    if (busy.current || submitted.has(card.key) || !isCurrent()) return;
     if (!file || !validReviewPdfSelection([file], 1)) return setError('invalidFiles');
 
     busy.current = true;
@@ -106,9 +106,9 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
           contract_review: { replyTo: card.id, submissionKey, files, usageDecision },
         }),
       });
-      if (receipt && isCurrent()) {
+      if (receipt && mounted.current && canShowReceipt(card)) {
         // Supplement receipts are not intake receipts and do not restore a plan.
-        setSubmitted((previous) => new Set(previous).add(card.key));
+        setSubmitted((previous) => new Map(previous).set(card.key, card));
         setSelected(null);
         setFile(null);
       }
@@ -120,8 +120,16 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
     }
   }
 
-  return cards.map((card) => {
-    const active = card.key === target?.key;
+  function renderReceipt(card: SupplementCard) {
+    return (
+      <p key={card.key} role="status" data-testid="contract-review-supplement-receipt" data-variant={card.id}>
+        {t('contractReview.supplement.submitted')}
+      </p>
+    );
+  }
+
+  const requestCards = cards.map((card) => {
+    const active = card.key === targetKey;
     const accepted = submitted.has(card.key);
     return (
       <article
