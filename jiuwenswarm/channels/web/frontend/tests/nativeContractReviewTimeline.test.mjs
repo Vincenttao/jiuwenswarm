@@ -391,6 +391,7 @@ test('the native member area opens the correct expert when two batches use the s
     assert.doesNotMatch(detail.textContent, /unproven-admit/);
     assert.match(detail.textContent, /拒收/);
     assert.match(detail.textContent, /意见第 1 版/);
+    assert.match(detail.textContent, /交付失败/);
     assert.match(detail.textContent, /引文|CITATION_REJECTED/);
     assert.doesNotMatch(detail.textContent, /验收通过/);
     activity = { ...activity, memberState: 'DELIVERED', opinion: { state: 'ACCEPTED', revision: 1 } };
