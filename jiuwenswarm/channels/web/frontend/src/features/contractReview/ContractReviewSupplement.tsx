@@ -153,9 +153,7 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
         <p className="text-xs text-text-muted" data-testid="contract-review-supplement-scope">
           {t('contractReview.supplement.scope', { runId: card.runId, attempt: card.attempt, requestId: card.requestId })}
         </p>
-        {accepted ? (
-          <p role="status" data-testid="contract-review-supplement-receipt">{t('contractReview.supplement.submitted')}</p>
-        ) : (
+        {accepted ? renderReceipt(card) : (
           <Button
             size="sm"
             data-testid={`contract-review-reply-${card.id}`}
