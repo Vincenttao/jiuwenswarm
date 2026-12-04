@@ -38,6 +38,13 @@ type ReadState =
   | { kind: 'idle' | 'loading' | 'unavailable' | 'denied' | 'stale' }
   | ({ kind: 'ready' } & ConflictsView);
 
+type ResolutionDecision = 'adopt' | 'restore';
+
+interface ConflictChoice {
+  digest: string;
+  decision: ResolutionDecision;
+}
+
 type WriteState =
   | { kind: 'idle' | 'sending' | 'failed' }
   | { kind: 'resolved'; revision: number };
