@@ -15,14 +15,17 @@ from typing import Any
 
 import httpx
 
-from .contract_review_commands import ContractReviewCommand, ContractReviewCommandStore, NativeSupplementRequest
-from .contract_review_commands import native_intake_binding
+from .contract_review_commands import (
+    ContractReviewCommand,
+    ContractReviewCommandStore,
+    NativeSupplementRequest,
+    native_intake_binding,
+)
 from .contract_review_confirmation import _parse_confirmation, _unique_object
 from .contract_review_intake_runner import Authorizer, FileOpener, SourceForbidden, _segment
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _REPLY = re.compile(r"supplement-[0-9a-f]{64}")
-_USAGE = re.compile(r"[a-z][a-z-]{0,31}")
 _RECEIPT_ID = re.compile(r"[A-Za-z0-9_.:@+-]{1,512}")
 
 
