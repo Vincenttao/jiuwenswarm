@@ -74,3 +74,45 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({"project": "bridge"}, command.target)
             self.assertEqual("核对付款", command.message["content"])
             self.assertIsNone(store.claim(now=10, lease_seconds=5))
+
+    async def test_native_plan_receipt_requires_the_original_session_and_current_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            message = record.submit("desktop", "alice", "original", "first", "intake",
+                                    {"content": "核对付款", "files": []}, {"project": "bridge"})
+            plan = {"planId": "P1", "rev": 2, "digest": "a" * 64, "members": [
+                {"specialty": "legal", "selectedExpert": "legal"},
+            ]}
+            roles = {"original": {"user_id": "alice", "project_id": "bridge"},
+                     "another": {"user_id": "alice", "project_id": "bridge"}}
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            path = f"/api/v1/contract-review/commands/{message.message_id}"
+            with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                          "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token"}), \
+                    patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                    patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                          side_effect=lambda session_id, **_: roles.get(session_id)):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    no_token = {name: value for name, value in headers.items() if name != "x-jiuwen-gateway-internal"}
+                    self.assertEqual(403, (await client.get(path, headers=no_token)).status_code)
+                    pending = await client.get(path, headers=headers)
+                    self.assertEqual(200, pending.status_code, pending.text)
+                    self.assertEqual({"messageId": message.message_id, "status": "pending"}, pending.json()["data"])
+                    claimed = record.claim(now=10, lease_seconds=5)
+                    self.assertTrue(record.complete(message.message_id, claimed.lease_token, plan, now=11))
+                    ready = await client.get(path, headers=headers)
+                    self.assertEqual(200, ready.status_code, ready.text)
+                    self.assertEqual("no-store", ready.headers.get("cache-control"))
+                    self.assertEqual({"messageId": message.message_id, "status": "plan_ready", "plan": plan},
+                                     ready.json()["data"])
+                    unrelated = dict(headers, **{"x-session-id": "another"})
+                    self.assertEqual(404, (await client.get(path, headers=unrelated)).status_code)
+                    self.assertEqual(404, (await client.get(path, headers=dict(headers, **{"x-user-id": "bob"}))).status_code)
+                    roles["original"]["project_id"] = "unrelated"
+                    revoked = await client.get(path, headers=headers)
+                    self.assertEqual(404, revoked.status_code)
+                    self.assertNotIn("P1", revoked.text)
