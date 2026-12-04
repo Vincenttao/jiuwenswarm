@@ -13,6 +13,7 @@ from .contract_review_chat_source import with_native_source_lock
 from .contract_review_commands import (
     ContractReviewCommand,
     ContractReviewCommandStore,
+    NativeSupplementRequest,
     native_intake_binding,
     native_roster_text,
 )
@@ -25,6 +26,7 @@ class NativeConfirmation:
     plan_rev: int
     members: list[dict[str, str]]
     reports: dict[int, str]
+    supplement_requests: tuple[NativeSupplementRequest, ...] = ()
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -45,6 +47,24 @@ def _parse_report_ref(value: object) -> tuple[int, str] | None:
     if type(revision) is not int or not 1 <= revision <= 2_147_483_647 or not _is_digest(digest):
         return None
     return revision, digest
+
+
+def _parse_supplement_requests(value: object, member_ids: set[str]) -> tuple[NativeSupplementRequest, ...]:
+    # An invalid optional list proves no actionable requests, but does not invalidate the roster or reports.
+    if not isinstance(value, list):
+        return ()
+    requests = []
+    seen = set()
+    for row in value:
+        request = NativeSupplementRequest.parse(row)
+        if request is None or request.member_id not in member_ids:
+            return ()
+        key = (request.member_id, request.attempt)
+        if key in seen:
+            return ()
+        seen.add(key)
+        requests.append(request)
+    return tuple(requests)
 
 
 def _parse_confirmation(
@@ -89,7 +109,8 @@ def _parse_confirmation(
         revision, report_digest = ref
         if reports.setdefault(revision, report_digest) != report_digest:
             return None
-    return NativeConfirmation(run_id, rev, confirmed, reports)
+    requests = _parse_supplement_requests(source.get("supplementRequests"), seen)
+    return NativeConfirmation(run_id, rev, confirmed, reports, requests)
 
 
 async def recover_native_confirmation(
@@ -128,6 +149,7 @@ async def recover_native_confirmation(
         command.actor_id, command.session_id,
         lambda _session, _project: store.import_native_confirmation(
             command, proof.run_id, proof.members, plan_rev=proof.plan_rev, reports=proof.reports,
+            supplement_requests=proof.supplement_requests,
         ),
         expected_project=project,
     )
