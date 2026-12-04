@@ -292,6 +292,45 @@ class ContractReviewCommandStore:
             """, (host_id, actor_id, session_id)))
 
     @staticmethod
+    def has_native_report_card(
+        path: Path, command: ContractReviewCommand, run_id: str, *, plan_rev: int, revision: int, digest: str,
+    ) -> bool:
+        """Check the current projected card against its durable native import without writing."""
+        binding = native_intake_binding(command)
+        sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        if (binding is None or any(p.is_symlink() for p in (path.parent, path, *sidecars))
+                or not path.is_file()):
+            return False
+        project, _, plan_id, _ = binding
+        payload = _json({
+            "type": "report", "messageId": command.message_id, "planId": plan_id, "planRev": plan_rev,
+            "runId": run_id, "revision": revision, "digest": digest,
+        })
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn, conn:
+            conn.execute("BEGIN")
+            if conn.execute("""
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contract_review_confirmation_imports'
+            """).fetchone() is None:
+                return False
+            # The current card must still be version 1, and recovery must have
+            # recorded this exact card, not just imported the run's roster.
+            return conn.execute("""
+                SELECT 1 FROM contract_review_entities AS c
+                JOIN contract_review_events AS e USING (host_id, session_id, project_id, sequence)
+                JOIN contract_review_events AS n USING (host_id, session_id, project_id)
+                JOIN contract_review_confirmation_imports AS i ON i.message_id = ? AND i.run_id = ?
+                WHERE c.host_id = ? AND c.session_id = ? AND c.project_id = ?
+                    AND c.kind = 'card' AND c.entity_id = ?
+                    AND e.kind = c.kind AND e.entity_id = c.entity_id AND e.version = 1 AND e.payload = ?
+                    AND n.event_id = ? AND n.status IN ('applied', 'duplicate')
+                    AND (n.kind, n.entity_id, n.version, n.payload) = (e.kind, e.entity_id, e.version, e.payload)
+            """, (
+                command.message_id, run_id, command.host_id, command.session_id, project,
+                native_report_entity_id(run_id, revision), payload,
+                _native_report_event_id(command.message_id, run_id, revision),
+            )).fetchone() is not None
+
+    @staticmethod
     def _backfill_intake_receipt_projections(conn: sqlite3.Connection) -> None:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS contract_review_command_migrations (
