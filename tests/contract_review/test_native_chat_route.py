@@ -1,4 +1,5 @@
 """Native contract review uses the real AgentServer runtime chat route."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -53,6 +54,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     retried = await client.post(endpoint, headers=trusted, json=data)
                     self.assertEqual(202, retried.status_code, retried.text)
                     self.assertEqual(accepted.json()["data"]["messageId"], retried.json()["data"]["messageId"])
+                    stream = await client.post(endpoint, headers=dict(trusted, Accept="text/event-stream"), json=data)
+                    self.assertEqual(200, stream.status_code, stream.text)
+                    self.assertIn("text/event-stream", stream.headers["content-type"])
+                    frames = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+                    self.assertEqual(1, len(frames))
+                    self.assertEqual(accepted.json()["data"]["messageId"], frames[0]["payload"]["messageId"])
                     changed = await client.post(endpoint, headers=trusted, json=dict(data, query="变更委托"))
                     self.assertEqual(409, changed.status_code)
                     forged = await client.post(endpoint, headers=dict(trusted, **{"x-user-id": "bob"}), json=data)
