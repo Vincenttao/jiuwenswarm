@@ -149,28 +149,44 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
   const { sessionId, messageId, runId, memberId, attempt } = scope;
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<ReadState>({ kind: 'idle' });
-  const [selected, setSelected] = useState<string | null>(null);
+  const [choice, setChoice] = useState<ConflictChoice | null>(null);
   const [reason, setReason] = useState('');
   const [write, setWrite] = useState<WriteState>({ kind: 'idle' });
+  const [halted, setHalted] = useState(false);
   const generation = useRef(0);
+  const committed = useRef(0);
   const mounted = useRef(true);
   const busy = useRef(false);
   const source = useRef(request);
+  const refresh = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  useLayoutEffect(() => {
+    refresh.current = () => void load(false);
+  });
+
+  // Recheck access while the panel is open; a recorded decision or a lost grant stops the loop.
+  useLayoutEffect(() => {
+    if (!open || halted || write.kind === 'resolved') return;
+    const timer = window.setInterval(() => refresh.current(), refreshMs);
+    return () => window.clearInterval(timer);
+  }, [halted, open, write.kind]);
+
   // A new request identity is a different authorization: no reply for the old one may render.
   useLayoutEffect(() => {
     if (source.current === request) return;
     source.current = request;
     generation.current += 1;
+    committed.current += 1;
     busy.current = false;
     setOpen(false);
     setRead({ kind: 'idle' });
-    setSelected(null);
+    setChoice(null);
+    setHalted(false);
     setReason('');
     setWrite({ kind: 'idle' });
   }, [request]);
