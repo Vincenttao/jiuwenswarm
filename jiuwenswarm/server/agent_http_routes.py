@@ -967,8 +967,8 @@ _NATIVE_REVIEW_TRACE_EVENT_FIELDS = {
 
 def _native_review_execution_scope(
     request: Request, kind: str,
-) -> tuple[str, str | None, int | None, str, tuple[str, int, int] | None]:
-    """Parse the query; the numeric detail key is a step sequence or report revision."""
+) -> tuple[str, str | None, int | None, str, tuple[str, int, int] | None, tuple[int, int] | None]:
+    """Parse the query; the numeric keys are a step sequence, report or opinion revision."""
     import re
     from urllib.parse import quote
 
@@ -994,18 +994,22 @@ def _native_review_execution_scope(
         if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
             raise ValueError("Invalid execution identifier")
     if kind == "report":
-        return run_id, None, number("revision", 1, _NATIVE_REVIEW_MAX_JAVA_INT), "", None
+        return run_id, None, number("revision", 1, _NATIVE_REVIEW_MAX_JAVA_INT), "", None, None
     path = f"/runs/{run_id}"
     if member_id is None:
-        return run_id, None, None, path + "/graph", None
+        return run_id, None, None, path + "/graph", None, None
     path += f"/members/{member_id}/attempts"
     if kind == "attempts":
-        return run_id, member_id, None, path, None
+        return run_id, member_id, None, path, None, None
     attempt = number("attempt", 1, _NATIVE_REVIEW_MAX_JAVA_INT)
+    if kind == "opinion":
+        # The signed opinion read keeps both keys for the exact response check.
+        revision = number("revision", 1, _NATIVE_REVIEW_MAX_JAVA_INT)
+        return run_id, member_id, None, "", None, (attempt, revision)
     path += f"/{attempt}/steps"
     if kind == "steps":
         after = number("after", 0, _NATIVE_REVIEW_MAX_CURSOR) if "after" in params else 0
-        return run_id, member_id, None, f"{path}?after={after}", None
+        return run_id, member_id, None, f"{path}?after={after}", None, None
     seq = number("seq", 1, _NATIVE_REVIEW_MAX_CURSOR)
     path += f"/{seq}"
     evidence_ref = None
