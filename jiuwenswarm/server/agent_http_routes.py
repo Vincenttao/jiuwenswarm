@@ -369,7 +369,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
             refs = card.get("payload")
             if not isinstance(refs, dict):
                 raise ValueError("Invalid contract review card")
-            if refs.get("type") in ("report", "supplement-request"):
+            if refs.get("type") in ("report", "supplement-request", "supplement-decision"):
                 confirmation_cards.append(card)
                 continue
             message_id, intake_id, plan_id, rev = (refs.get(key) for key in ("messageId", "intakeId", "planId", "rev"))
