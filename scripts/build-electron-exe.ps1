@@ -702,7 +702,12 @@ if ($FrontendOnly) {
     # (same self-check as the Python packaging build in build-exe.ps1).
     $FrozenExe = Join-Path $BackendDist $BuildExecutableNameWindows
     $GatewayVerifier = Join-Path $ProjectRoot "scripts\verify_gateway_adapter_bundle.py"
-    uv run --no-sync python $GatewayVerifier --executable $FrozenExe
+    $GatewayVerifierArguments = @($GatewayVerifier, "--executable", $FrozenExe)
+    if ($GatewayWheelOverride) {
+        # AC19–22：覆盖构建额外要求冻结后端真的认得出契约评审原生路由。
+        $GatewayVerifierArguments += "--require-native-contract-review"
+    }
+    uv run --no-sync python @GatewayVerifierArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Frozen Gateway adapter bundle verification failed. See verifier output above."
     }
