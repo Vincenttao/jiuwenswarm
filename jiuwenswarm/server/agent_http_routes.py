@@ -1424,9 +1424,15 @@ async def _verify_native_supplement_receipt(command: Any) -> dict[str, str] | in
             return 404
         if isinstance(result, int) or status != 200:
             return 503
-        current = _receipt(result, supplement.usage)
-        if current != command.receipt:
-            return 503
+        current = _receipt(result, supplement.usage, from_lookup=True)
+        stored = command.receipt
+        if current != stored:
+            # A decision advances the original pending receipt without changing its submission.
+            if (supplement.usage != "pending" or not isinstance(stored, dict)
+                    or stored.get("submissionId") != current["submissionId"]
+                    or stored.get("usageDecision") != "pending"
+                    or current["usageDecision"] not in ("attachment", "revision")):
+                return 503
         await recheck_native_source(command)
     except PermissionError:
         return 404
