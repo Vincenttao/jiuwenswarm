@@ -373,7 +373,7 @@ async def _runtime_chat(app_services: AppServices, request: Request, req_method:
         is_stream=is_stream,
     )
     if req_method == ReqMethod.CHAT_SEND and "contract_review" in body:
-        return await _runtime_contract_review(request, ctx.request, is_stream or bool(body.get("is_stream")))
+        return await _runtime_contract_review(request, ctx.request, sink)
     if is_stream:
         return _stream_response(ctx, http_chat.handle_http_chat)
     await invoke_unary(ctx, http_chat.handle_http_chat)
@@ -381,8 +381,8 @@ async def _runtime_chat(app_services: AppServices, request: Request, req_method:
 
 
 async def _runtime_contract_review(
-    request: Request, agent_request: AgentRequest, is_stream: bool,
-) -> JSONResponse:
+    request: Request, agent_request: AgentRequest, sink: SSESink | UnaryHTTPSink,
+) -> JSONResponse | StreamingResponse:
     """Admit explicit reviews without invoking the ordinary chat runtime."""
     import hmac
     import os
