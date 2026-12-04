@@ -1078,9 +1078,9 @@ async def _runtime_contract_review_execution(
             if isinstance(plan, int):
                 return fail(plan)
             proof = _parse_confirmation(plan, command, binding)
-            if proof is None or proof[0] != run_id:
+            if proof is None or proof.run_id != run_id:
                 return fail(404)
-            roster = {row["memberId"]: (row["specialty"], row["expert"]) for row in proof[1]}
+            roster = {row["memberId"]: (row["specialty"], row["expert"]) for row in proof.members}
             if member_id is not None and member_id not in roster:
                 return fail(404)
 
