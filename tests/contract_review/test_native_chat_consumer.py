@@ -202,6 +202,8 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                                   "state": "ACCEPTED", "taskId": "remote-legal", "leaseToken": "private-lease"},
                                  {"operationKey": "op-resume-2", "action": "resume", "attempt": 1,
                                   "state": "PENDING_VERIFICATION", "taskId": "unverified-task"},
+                                 {"operationKey": "unproven-admit", "action": "admit", "attempt": 1,
+                                  "state": "ACCEPTED"},
                              ]},
                             {"memberId": "other-run-member", "attempt": 1, "memberState": "DELIVERED",
                              "operations": [], "opinion": {"state": "ACCEPTED", "revision": 19}},
@@ -213,6 +215,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         operations = legal["activity"]["operations"]
                         self.assertEqual("remote-legal", operations[0]["taskId"])
                         self.assertEqual("PENDING_VERIFICATION", operations[1]["state"])
+                        self.assertFalse(any(op["state"] == "ACCEPTED" and "taskId" not in op for op in operations))
                         for private in ("private-lease", "unverified-task", "other-run-member"):
                             self.assertNotIn(private, progress.text)
                         self.assertEqual(recovered, snapshot("original"))
@@ -223,6 +226,14 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         legal = next(task["payload"] for task in checked.json()["data"]["tasks"]
                                      if task["payload"]["memberId"] == "m-2-legal")
                         self.assertEqual({"state": "ACCEPTED", "revision": 1}, legal["activity"]["opinion"])
+                        live["activity"][0]["memberState"] = "DELIVERY_FAILED"
+                        live["activity"][0]["opinion"] = {"state": "REJECTED", "revision": 1, "reasonCode": "CITATION_REJECTED"}
+                        checked = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, checked.status_code, checked.text)
+                        legal = next(task["payload"] for task in checked.json()["data"]["tasks"]
+                                     if task["payload"]["memberId"] == "m-2-legal")
+                        self.assertEqual({"state": "REJECTED", "revision": 1, "reasonCode": "CITATION_REJECTED"},
+                                         legal["activity"]["opinion"])
 
                         unauthorized.add("p2")
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
