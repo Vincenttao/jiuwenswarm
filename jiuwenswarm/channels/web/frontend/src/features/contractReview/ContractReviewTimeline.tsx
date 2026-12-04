@@ -1302,6 +1302,73 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
           )}
         </div>
       )}
+      {state.kind === 'blocked' && (
+        <div className="space-y-2" data-testid="contract-review-selection-blocked">
+          <p className="text-warn" role="alert">
+            {t(state.reason === 'stale' ? 'contractReview.selection.stale' : 'contractReview.selection.revoked')}
+          </p>
+          {state.refresh === 'failed' && (
+            <p className="text-danger" role="alert" data-testid="contract-review-selection-refresh-error">
+              {t('contractReview.selection.refreshFailed')}
+            </p>
+          )}
+          <Button
+            size="sm"
+            loading={state.refresh === 'pending'}
+            disabled={state.refresh === 'pending'}
+            data-testid={`contract-review-refresh-${messageId}`}
+            onClick={() => void refreshSelection()}
+          >
+            {t(state.refresh === 'failed' ? 'contractReview.selection.retry' : 'contractReview.selection.refresh')}
+          </Button>
+        </div>
+      )}
+      {changes && (
+        <div
+          className="space-y-1 rounded-lg border border-border p-3"
+          role="status"
+          data-testid="contract-review-selection-changes"
+        >
+          <p className="font-semibold">{t('contractReview.selection.changedTitle')}</p>
+          {changes.catalogBefore !== null && changes.catalogAfter !== null && (
+            <p>{t('contractReview.selection.catalog', { before: changes.catalogBefore, after: changes.catalogAfter })}</p>
+          )}
+          {changes.policyBefore !== null && changes.policyAfter !== null && (
+            <p>{t('contractReview.selection.policy', { before: changes.policyBefore, after: changes.policyAfter })}</p>
+          )}
+          {changes.experts.map((changed) => (
+            <div key={changed.specialty} data-testid="contract-review-selection-change" data-variant={changed.specialty}>
+              <p>
+                {t('contractReview.selection.expert', {
+                  specialty: specialtyLabel(changed.specialty),
+                  before: changed.beforeExpert ?? t('contractReview.unassigned'),
+                  after: changed.afterExpert ?? t('contractReview.unassigned'),
+                })}
+              </p>
+              {changed.addedCandidates.length > 0 && (
+                <p>{t('contractReview.selection.candidatesAdded', { candidates: changed.addedCandidates.join(', ') })}</p>
+              )}
+              {changed.removedCandidates.length > 0 && (
+                <p>{t('contractReview.selection.candidatesRemoved', { candidates: changed.removedCandidates.join(', ') })}</p>
+              )}
+            </div>
+          ))}
+          {changes.addedSpecialties.length > 0 && (
+            <p>
+              {t('contractReview.selection.specialtyAdded', {
+                specialties: changes.addedSpecialties.map(specialtyLabel).join(', '),
+              })}
+            </p>
+          )}
+          {changes.removedSpecialties.length > 0 && (
+            <p>
+              {t('contractReview.selection.specialtyRemoved', {
+                specialties: changes.removedSpecialties.map(specialtyLabel).join(', '),
+              })}
+            </p>
+          )}
+        </div>
+      )}
       {state.kind === 'open' && edit && (
         <form
           className="space-y-2 rounded-lg border border-border p-3"
