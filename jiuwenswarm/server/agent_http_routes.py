@@ -1144,6 +1144,7 @@ async def _runtime_contract_review_execution(
             if member_id is not None and member_id not in roster:
                 return fail(404)
 
+            report_ref = None
             if kind == "report":
                 revision = detail_number
                 if revision is None or revision not in proof.reports:
@@ -1159,20 +1160,20 @@ async def _runtime_contract_review_execution(
                     "hostInstance": command.host_id, "sessionId": command.session_id, "messageId": command.message_id,
                 })
                 path = f"/runs/{proof.run_id}/reports/{revision}/native?{source}"
-                result = _native_review_execution_body(await _request_native_review_api(command, path))
-                if isinstance(result, int):
-                    return fail(404 if result == 404 else 503)
+                report_ref = (revision, digest)
+
+            result = _native_review_execution_body(await _request_native_review_api(command, path))
+            if isinstance(result, int):
+                return fail(503 if report_ref is not None and result == 400 else result)
+            if report_ref is not None:
+                revision, digest = report_ref
                 view = _public_native_review_report(result, plan_id, proof.plan_rev, revision, digest, roster)
+            elif kind == "graph":
+                view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
+            elif evidence_ref is not None:
+                view = _public_native_review_evidence(result, evidence_ref)
             else:
-                result = _native_review_execution_body(await _request_native_review_api(command, path))
-                if isinstance(result, int):
-                    return fail(result)
-                if kind == "graph":
-                    view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
-                elif evidence_ref is not None:
-                    view = _public_native_review_evidence(result, evidence_ref)
-                else:
-                    view = _public_native_review_trace(kind, result, detail_number)
+                view = _public_native_review_trace(kind, result, detail_number)
             await recheck_native_source(command)
         return _native_review_response(agent_request, {"messageId": command.message_id, "runId": run_id, "view": view})
     except PermissionError:
