@@ -896,19 +896,24 @@ def _native_review_http_client():
 
 async def _request_native_review_plan(
     command: Any, plan_id: str, rev: int | None = None, *, digest: str | None = None, edit: bytes | None = None,
+    refresh: int | None = None,
 ):
     from urllib.parse import quote
 
     if plan_id in (".", ".."):
         return 404
     path = f"/plans/{quote(plan_id, safe='')}"
-    confirmation = None
+    post_body = None
     if digest is not None:
         path += "/confirm"
-        confirmation = {"rev": rev, "digest": digest}
+        post_body = {"rev": rev, "digest": digest}
+    elif refresh is not None:
+        # The caller's own revision tells Java which state it may rebuild.
+        path += "/refresh"
+        post_body = {"rev": refresh}
     elif rev is not None:
         path += f"/revisions/{quote(str(rev), safe='')}"
-    return await _request_native_review_api(command, path, post_body=confirmation, edit=edit)
+    return await _request_native_review_api(command, path, post_body=post_body, edit=edit)
 
 
 async def _request_native_review_api(
