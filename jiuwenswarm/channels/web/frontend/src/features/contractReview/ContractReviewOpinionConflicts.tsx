@@ -272,7 +272,13 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     const text = reason.trim();
     if (!text || text.length > maxReasonLength) return;
     const proposal = choice;
-    const expectedRevision = read.currentRevision;
+    // The write is only valid for the exact base it was staged at and a still listed conflict.
+    if (proposal.revision !== read.currentRevision ||
+        !read.conflicts.some((conflict) => conflict.digest === proposal.digest)) {
+      invalidate();
+      return;
+    }
+    const expectedRevision = proposal.revision;
     busy.current = true;
     // A poll may land mid-flight; only this exact write may render its receipt.
     const token = committed.current + 1;
