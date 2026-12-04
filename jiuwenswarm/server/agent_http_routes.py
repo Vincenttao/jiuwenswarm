@@ -193,7 +193,7 @@ def build_http_app(app_services: AppServices) -> FastAPI:
 
         from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
         from jiuwenswarm.server.runtime.session.contract_review_chat_source import with_native_source_lock
-        from jiuwenswarm.server.runtime.session.contract_review_upload import UploadChunk, UploadConflict, stage_chunk
+        from jiuwenswarm.server.runtime.attachments.contract_review_upload import UploadChunk, UploadConflict, stage_chunk
 
         agent_request = _context_from_runtime(
             app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
