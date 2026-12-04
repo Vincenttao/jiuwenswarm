@@ -710,7 +710,12 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         },
         reset() {
           if (!current || denied) return;
+          // The view tag moved: drop the cursor, clear and stop the feed, and refetch until an
+          // authorized snapshot arrives. Verified receipts stay in memory meanwhile.
+          refetchPending = true;
+          stopFeed();
           rawSnapshot = null;
+          publish();
           void loadSnapshot();
         },
         denied() {
