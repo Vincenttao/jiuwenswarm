@@ -149,7 +149,14 @@ function readActivity(value: unknown): ContractReviewActivity | undefined {
       seen.add(operationKey);
     }
   }
-  return { attempt, memberState: readMemberState(activity.memberState), operations, opinion: readOpinion(activity.opinion) };
+  return {
+    attempt,
+    memberState: readMemberState(activity.memberState),
+    operations,
+    opinion: readOpinion(activity.opinion),
+    // Only an explicit authorized flag makes this attempt retryable; nothing is inferred.
+    ...(activity.retryable === true ? { retryable: true as const } : {}),
+  };
 }
 
 type SnapshotExpert = Omit<ContractReviewRosterExpert, 'activity' | 'taskState'>;
