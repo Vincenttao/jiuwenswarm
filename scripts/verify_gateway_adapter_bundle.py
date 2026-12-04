@@ -234,12 +234,24 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if getattr(sys, "frozen", False):
         verify_gateway_adapter_bundle()
+        # Only the local Gateway wheel override build additionally dispatches the
+        # real native routes; default verification keeps its existing scope.
+        if os.environ.get(_NATIVE_CONTRACT_REVIEW_ENV) == "1":
+            verify_native_contract_review_gateway()
         logging.getLogger(__name__).info("Gateway adapter frozen bundle verification passed")
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
+    parser.add_argument(
+        "--require-native-contract-review",
+        action="store_true",
+        help="Probe the frozen native contract-review routes inside the child.",
+    )
     args = parser.parse_args()
-    return run_isolated(args.executable)
+    return run_isolated(
+        args.executable,
+        require_native_contract_review=args.require_native_contract_review,
+    )
 
 
 if __name__ == "__main__":
