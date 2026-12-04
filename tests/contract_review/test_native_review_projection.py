@@ -117,3 +117,40 @@ def test_completing_intakes_records_one_coordinator_and_two_plan_references_atom
             for index, record in enumerate(records, start=1)
         ]
         assert snapshot["tasks"] == []
+
+
+def test_upgrade_recovers_plan_references_from_receipts_created_before_projection():
+    from contextlib import closing
+    import json
+
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "contract_review_commands.sqlite"
+        scope = {"host_id": "desktop", "session_id": "original", "project_id": "bridge"}
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("""
+                CREATE TABLE contract_review_commands (
+                    sequence INTEGER PRIMARY KEY, message_id TEXT NOT NULL UNIQUE, host_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL, session_id TEXT NOT NULL, submission_key TEXT NOT NULL,
+                    branch TEXT NOT NULL, message TEXT NOT NULL, target TEXT NOT NULL, input_digest TEXT NOT NULL,
+                    lease_token TEXT, lease_until REAL, receipt TEXT,
+                    UNIQUE (host_id, actor_id, session_id, submission_key)
+                )
+            """)
+            connection.execute("""
+                INSERT INTO contract_review_commands (
+                    message_id, host_id, actor_id, session_id, submission_key, branch,
+                    message, target, input_digest, receipt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, ("a" * 32, "desktop", "alice", "original", "legacy-send", "intake", "{}",
+                  '{"project":"bridge"}', "legacy-digest",
+                  json.dumps({"intakeId": "old-intake", "planId": "old-plan", "rev": 1})))
+        ContractReviewCommandStore(database)
+        projection = ContractReviewProjectionStore(database)
+        snapshot = projection.read_review_snapshot(**scope)
+        assert snapshot["highSequence"] == 2
+        assert [item["payload"]["messageId"] for item in snapshot["cards"]] == ["a" * 32]
+        assert [item["entity_id"] for item in snapshot["members"]] == ["review-coordinator"]
+        ContractReviewCommandStore(database)
+        assert projection.read_review_snapshot(**scope) == snapshot
