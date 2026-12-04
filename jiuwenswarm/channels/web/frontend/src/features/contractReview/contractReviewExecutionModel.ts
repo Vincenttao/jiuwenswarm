@@ -1,11 +1,18 @@
 export type ExecutionRequest = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-type ExecutionMethod = 'graph' | 'attempts' | 'steps' | 'step';
-
 export type RunScope = { session_id: string; messageId: string; runId: string };
 export type MemberScope = RunScope & { memberId: string };
 export type AttemptScope = MemberScope & { attempt: number };
-type RequestScope = RunScope & Partial<{ memberId: string; attempt: number; after: number; seq: number }>;
+export type StepScope = AttemptScope & { seq: number };
+export type EvidenceScope = StepScope & { ref: string };
+
+type ExecutionScopes = {
+  graph: RunScope;
+  attempts: MemberScope;
+  steps: AttemptScope & { after: number };
+  step: StepScope;
+  evidence: EvidenceScope;
+};
 
 export class ExecutionAccessError extends Error {}
 
