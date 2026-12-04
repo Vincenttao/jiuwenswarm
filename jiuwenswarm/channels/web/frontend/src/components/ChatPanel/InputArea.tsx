@@ -63,6 +63,7 @@ import { designLandingModelProblem } from '../../features/designer/designLanding
 import { FileIcon } from '../FileIcon';
 import { getEvolutionPillLabel } from './evolution-status';
 import { webRequest } from '../../services/webClient';
+import { NativeReviewSubmission } from '../../features/contractReview/NativeReviewSubmission';
 import { GitIdentityOption } from './GitIdentityOption';
 import {
   markUploadDispatched,
