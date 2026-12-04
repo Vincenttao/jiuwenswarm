@@ -871,9 +871,9 @@ async def _request_native_review_api(
             if edit is not None:
                 headers["Content-Type"] = "application/json"
                 return await client.patch(url, content=edit, headers=headers, auth=None, follow_redirects=False)
-            if confirmation is None:
+            if post_body is None:
                 return await client.get(url, headers=headers, auth=None, follow_redirects=False)
-            return await client.post(url, json=confirmation, headers=headers, auth=None, follow_redirects=False)
+            return await client.post(url, json=post_body, headers=headers, auth=None, follow_redirects=False)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
 
