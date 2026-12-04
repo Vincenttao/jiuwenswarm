@@ -187,6 +187,14 @@ def build_http_app(app_services: AppServices) -> FastAPI:
     async def chat_completions(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_SEND)
 
+    @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}")
+    async def contract_review_command(request: Request, message_id: str) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_receipt(request, ctx.request, message_id)
+
     @app.post(f"{API_PREFIX}/chat/resume")
     async def chat_resume(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_RESUME)
