@@ -415,11 +415,14 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     "runId": run_id, "revision": revision, "digest": digest,
                 }
             else:
-                supplement = NativeSupplementRequest.parse(refs)
+                card_type = NativeSupplementDecision if refs["type"] == "supplement-decision" else NativeSupplementRequest
+                supplement = card_type.parse(refs)
                 if supplement is None or card.get("version") != 1:
                     continue
                 entity_id = supplement.entity_id(run_id)
                 payload = supplement.card_payload(message_id, plan_id, plan_rev, run_id)
+                if card_type is NativeSupplementDecision and refs != payload:
+                    continue
             if card.get("entity_id") != entity_id:
                 continue
             public["cards"].append(public_entity(card, "card", entity_id, payload))
