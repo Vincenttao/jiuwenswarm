@@ -163,6 +163,21 @@
     "pendingDecisions": "Decide whether to include each pending specialty before confirming.",
     "conflict": "The review plan has changed. Open the plan again to see the latest revision.",
     "error": "Could not complete the review request. Please try again.",
+    "selection": {
+      "stale": "The expert catalog or review policy has changed, so the previous selection is no longer valid. Refresh the review plan, then explicitly confirm the current revision.",
+      "revoked": "Expert authorization was revoked, so the previous selection is no longer valid. Refresh the review plan, then explicitly confirm the current revision.",
+      "refresh": "Refresh review plan",
+      "retry": "Retry refreshing the review plan",
+      "refreshFailed": "The refresh result could not be confirmed, so the review plan stays blocked. Retry the refresh; the server reuses a completed refresh instead of writing again.",
+      "changedTitle": "The review selection changed. Review the differences below, then confirm the current revision again.",
+      "catalog": "Catalog version: {{before}} → {{after}}",
+      "policy": "Review policy version: {{before}} → {{after}}",
+      "expert": "{{specialty}}: {{before}} → {{after}}",
+      "candidatesAdded": "Added eligible experts: {{candidates}}",
+      "candidatesRemoved": "Removed eligible experts: {{candidates}}",
+      "specialtyAdded": "Added specialties: {{specialties}}",
+      "specialtyRemoved": "Removed specialties: {{specialties}}"
+    },
     "edit": {
       "choose": "Choose expert for {{specialty}}",
       "remove": "Remove {{specialty}}",
