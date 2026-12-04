@@ -187,3 +187,32 @@ test('a valid receipt creates one source-chat bubble and is discoverable after a
     assert.equal(messages[0].content, instruction);
   } finally { window.localStorage.clear(); }
 });
+
+test('a large document is sent as bounded ordered chunks before any chat message', async () => {
+  window.localStorage.clear();
+  const pdf = new File(['%PDF-1.7\n', new Uint8Array(1100000)], '长合同.pdf', { type: 'application/pdf' });
+  const chunks = [];
+  let accepted = false;
+  const view = await mount({ sessionId: 'bridge-chat', getInstruction: () => instruction, ordinaryAttachments: false,
+    ensureSession: async () => 'bridge-chat', onAccepted: () => { accepted = true; },
+    request: async (method, params) => {
+      if (method === 'contract_review.upload') {
+        const bytes = Buffer.from(params.data, 'base64');
+        assert.ok(bytes.length <= 512 * 1024);
+        assert.equal(params.offset, chunks.reduce((total, next) => total + next.length, 0));
+        chunks.push(bytes);
+        return staged(params);
+      }
+      assert.equal(method, 'chat.send');
+      assert.equal(chunks.length, 3);
+      assert.equal(params.contract_review.files[0].fileRef, hash(Buffer.concat(chunks)));
+      return { messageId, status: 'accepted' };
+    } });
+  try {
+    await view.click('contract-review-submit-toggle');
+    await view.upload([pdf]);
+    await view.click('contract-review-submit');
+    await waitFor(() => accepted);
+    assert.deepEqual(Buffer.concat(chunks), Buffer.from(await pdf.arrayBuffer()));
+  } finally { await view.close(); }
+});
