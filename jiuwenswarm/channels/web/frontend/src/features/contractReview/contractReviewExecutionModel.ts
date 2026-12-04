@@ -144,7 +144,7 @@ export type StepEvent = {
 function readEvent(item: Record<string, unknown> | undefined): StepEvent | undefined {
   const seq = positive(item?.seq);
   if (!item || !seq) return undefined;
-  if (item.redacted === true) return { seq, redacted: true };
+  if (item.redacted !== undefined && item.redacted !== false) return { seq, redacted: true };
   return { seq, redacted: false, kind: text(item.kind), phase: text(item.phase), toolName: text(item.toolName) };
 }
 
