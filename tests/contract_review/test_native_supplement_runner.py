@@ -10,7 +10,10 @@ from jiuwenswarm.server.runtime.session.contract_review_commands import Contract
 
 
 @pytest.mark.asyncio
-async def test_recovers_committed_upload_after_the_current_request_disappears(tmp_path: Path):
+@pytest.mark.parametrize("lose_upload_response", [True, False])
+async def test_recovers_committed_upload_after_the_current_request_disappears(
+    tmp_path: Path, lose_upload_response: bool,
+):
     from jiuwenswarm.server.runtime.session.contract_review_supplement_runner import NativeSupplementRunner
 
     path = tmp_path / "contract_review_commands.sqlite"
@@ -93,22 +96,25 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(tm
         assert b'Content-Disposition: form-data; name="file";' in await request.aread()
         assert pdf in (await request.aread())
         committed = True
-        return httpx.Response(503, json={"private": "simulated response loss after commit"})
+        return (
+            httpx.Response(503, json={"private": "simulated response loss after commit"})
+            if lose_upload_response else httpx.Response(202, json=receipt)
+        )
 
     async with httpx.AsyncClient(base_url="http://review.test", transport=httpx.MockTransport(upstream)) as client:
         runner = NativeSupplementRunner(store, client, authorize, open_file)
-        try:
-            first = await runner.run_once(now=10, lease_seconds=1, host_id="desktop")
-        except httpx.HTTPStatusError as exc:
-            assert exc.response.status_code == 503
+        if lose_upload_response:
+            with pytest.raises(httpx.HTTPStatusError) as lost:
+                await runner.run_once(now=10, lease_seconds=1, host_id="desktop")
+            assert lost.value.response.status_code == 503
+            assert committed
+            queued = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
+                                       message_id=command.message_id)
+            assert queued.receipt is None
+            assert not await runner.run_once(now=10.5, lease_seconds=1, host_id="desktop")
+            assert await runner.run_once(now=12, lease_seconds=1, host_id="desktop")
         else:
-            assert not first
-        assert committed
-        queued = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
-                                   message_id=command.message_id)
-        assert queued.receipt is None
-        assert not await runner.run_once(now=10.5, lease_seconds=1, host_id="desktop")
-        assert await runner.run_once(now=12, lease_seconds=1, host_id="desktop")
+            assert await runner.run_once(now=10, lease_seconds=1, host_id="desktop")
         completed = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
                                       message_id=command.message_id)
         assert completed.receipt == receipt
