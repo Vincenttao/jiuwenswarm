@@ -514,7 +514,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                 ) not in report_proofs:
                     continue
                 # Keep historical cards on disk; only show an exact, currently actionable match.
-                if payload.get("type") == "supplement-request" and payload != supplement_proofs.get(
+                if payload.get("type") in ("supplement-request", "supplement-decision") and payload != supplement_proofs.get(
                     (payload["messageId"], card["entity_id"]),
                 ):
                     continue
