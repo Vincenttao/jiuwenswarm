@@ -82,6 +82,10 @@
       "inputRefs": "Input references",
       "outputRefs": "Output references",
       "noRefs": "No input or output references are available to view.",
+      "openEvidence": "Preview cited page: {{ref}}",
+      "evidenceTitle": "Evidence page preview",
+      "evidenceVersion": "Material version: {{version}}",
+      "closeEvidence": "Close evidence page preview",
       "kind": {
         "tool": "Tool",
         "model": "Model",
