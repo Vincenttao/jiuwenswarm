@@ -1471,6 +1471,8 @@ async def _runtime_contract_review_retry(
 
 # PlanPatchEndpoint accepts at most 64 KiB and a positive Java int revision.
 _NATIVE_REVIEW_EDIT_MAX_BYTES = 64 * 1024
+# PlanRefreshEndpoint takes the same small bound; its body is two scalar fields.
+_NATIVE_REVIEW_REFRESH_MAX_BYTES = 64 * 1024
 _NATIVE_REVIEW_MAX_REV = 2_147_483_647
 
 
