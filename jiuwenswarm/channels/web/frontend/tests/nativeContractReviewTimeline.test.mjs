@@ -66,9 +66,12 @@ test('reopened chat can open the coordinator plan and explicitly confirm the dis
     await view.render('original');
     assert.deepEqual(calls, [['contract_review.snapshot', { session_id: 'original' }]]);
     assert.match(view.container.textContent, /Agent-Hub · 会审协调员/);
+    assert.match(view.container.textContent, /第 2 版/);
     await view.click(`contract-review-open-${messageId}`);
     assert.match(view.container.textContent, /核对第二期付款/);
     assert.match(view.container.textContent, /核对已付工程款/);
+    assert.match(view.container.textContent, /财务.*finance-1/);
+    assert.match(view.container.textContent, /法务.*legal-1/);
     assert.match(view.container.textContent, /进度款按核定计量支付/);
     assert.equal(calls.length, 2);
     await view.click(`contract-review-confirm-${messageId}`);
