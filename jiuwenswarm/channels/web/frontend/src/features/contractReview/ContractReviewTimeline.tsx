@@ -740,6 +740,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           if (completed.size) updateStorage((ids) => ids.filter((id) => !completed.has(id)));
         }
         publish();
+        startFeed();
       } catch (error) {
         if (current && !denied && isUnavailable(error)) denySession();
       } finally {
