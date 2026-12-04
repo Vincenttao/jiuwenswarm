@@ -18,7 +18,7 @@ from agent_gateway.common.protocol_ids import is_valid_session_id
 from jiuwenswarm.common import utils
 from jiuwenswarm.common.schema.message import ReqMethod
 from jiuwenswarm.enterprise.tenant.tenant_context import TenantContext
-from jiuwenswarm.server.runtime.attachments import upload_storage
+from jiuwenswarm.server.runtime.attachments import contract_review_upload, upload_storage
 from jiuwenswarm.server.runtime.session.contract_review_commands import (
     ContractReviewCommand,
     ContractReviewCommandStore,
@@ -27,6 +27,8 @@ from jiuwenswarm.server.runtime.session.contract_review_commands import (
 _MAX_FILES = 8
 _MAX_CONTENT = 32_768
 _TOKEN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
+# Reserve case variants too on case-insensitive filesystems.
+_MANAGED_PDF = re.compile(r"review-[0-9a-f]{64}\.pdf", re.ASCII | re.IGNORECASE)
 _ROLES = ("contract", "bill-of-quantities", "schedule", "drawing")
 
 
@@ -81,6 +83,16 @@ def _attachments(value: Any) -> list[dict[str, str]]:
     return files
 
 
+def _is_managed_upload(file_ref: str, filename: str) -> bool:
+    return contract_review_upload.is_digest_ref(file_ref) or _MANAGED_PDF.fullmatch(filename) is not None
+
+
+def _require_managed_upload(session_id: str, actor: str, project: Any, file_ref: str, filename: str) -> None:
+    if not _text(project, 256) or not contract_review_upload.is_digest_ref(file_ref):
+        raise contract_review_upload.UploadNotReady
+    contract_review_upload.require_completed_upload(session_id, actor, project, file_ref, filename)
+
+
 async def admit_native_chat(
     request: Any,
     store: ContractReviewCommandStore,
@@ -122,17 +134,14 @@ async def admit_native_chat(
     submission_key, content = review.get("submissionKey"), params.get("query")
     if not _token(submission_key) or not _text(content, _MAX_CONTENT):
         raise ValueError("Invalid contract review submission key or content")
-    from jiuwenswarm.server.runtime.attachments import contract_review_upload
 
     files = _attachments(review.get("files"))
     message = {"content": content, "files": files}
-    staged = [item for item in files if contract_review_upload.is_digest_ref(item["fileRef"])]
+    staged = [item for item in files if _is_managed_upload(item["fileRef"], item["filename"])]
 
     def submit(source_session: str, source_project: str) -> ContractReviewCommand:
         for item in staged:
-            contract_review_upload.require_completed_upload(
-                source_session, actor, source_project, item["fileRef"], item["filename"],
-            )
+            _require_managed_upload(source_session, actor, source_project, item["fileRef"], item["filename"])
         try:
             return store.submit(host_id, actor, source_session, submission_key, "intake", message,
                                 {"project": source_project})
