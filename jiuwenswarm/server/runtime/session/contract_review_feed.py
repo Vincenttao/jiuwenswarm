@@ -42,7 +42,7 @@ class ReviewEventQuery:
 
 
 def review_view_tag(
-    scope: tuple[str, str, str, str], hidden_cards: list[str], tasks: list[dict[str, Any]],
+    scope: tuple[str, ...], hidden_cards: list[str], tasks: list[dict[str, Any]],
 ) -> str:
     """Hash the scope and live overlay, not durable row versions or sequences."""
     activity = {
