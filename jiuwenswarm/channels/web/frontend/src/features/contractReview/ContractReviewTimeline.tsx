@@ -17,8 +17,6 @@ import {
 
 export { ContractReviewMembers } from './ContractReviewMembers';
 
-type ReviewRequest = (method: string, params: Record<string, unknown>) => Promise<unknown>;
-
 interface TimelineProps {
   sessionId?: string | null;
   connected: boolean;
