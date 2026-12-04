@@ -35,10 +35,10 @@ function unavailable(value: unknown): boolean {
     error?.status === 'permission_denied' || error?.status === 'tombstoned';
 }
 
-export async function requestExecutionView(
+export async function requestExecutionView<Method extends keyof ExecutionScopes>(
   request: ExecutionRequest,
-  method: ExecutionMethod,
-  scope: RequestScope,
+  method: Method,
+  scope: ExecutionScopes[Method],
 ): Promise<Record<string, unknown> | undefined> {
   let result: unknown;
   try {
@@ -54,10 +54,38 @@ export async function requestExecutionView(
   if (!reply || !matches(reply)) return undefined;
   if (unavailable(reply)) throw new ExecutionAccessError();
   if (reply.ok === false || reply.messageId !== scope.messageId || reply.runId !== scope.runId) return undefined;
+  if (method === 'evidence' && isRedacted(reply)) return undefined;
   const view = record(reply.view);
   if (!view || !matches(view)) return undefined;
   if (unavailable(view)) throw new ExecutionAccessError();
   return view;
+}
+
+function isRedacted(view: Record<string, unknown>): boolean {
+  return view.redacted !== undefined && view.redacted !== false;
+}
+
+const evidenceRefPattern = /^([A-Za-z0-9_-][A-Za-z0-9._-]{0,127})@[Vv]?([1-9][0-9]{0,9}):[pP]?([1-9][0-9]{0,9})$/;
+const maxInt32 = 2_147_483_647;
+
+export function parseEvidenceRef(ref: string) {
+  const match = evidenceRefPattern.exec(ref);
+  // JavaScript's $ can also match before a trailing newline.
+  if (!match || match[0] !== ref) return undefined;
+  const [, materialId, versionDigits, pageDigits] = match;
+  const version = Number(versionDigits);
+  const page = Number(pageDigits);
+  if (version > maxInt32 || page > maxInt32) return undefined;
+  return { materialId, version, page };
+}
+
+export function readEvidencePage(
+  view: Record<string, unknown> | undefined,
+  expected: NonNullable<ReturnType<typeof parseEvidenceRef>>,
+) {
+  if (!view || isRedacted(view) || view.materialId !== expected.materialId || view.version !== expected.version ||
+      view.page !== expected.page || typeof view.text !== 'string') return undefined;
+  return { ...expected, text: view.text };
 }
 
 function text(value: unknown): string | undefined {
