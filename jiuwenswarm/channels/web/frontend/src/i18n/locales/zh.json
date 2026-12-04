@@ -165,12 +165,30 @@
       "scope": "批次 {{runId}} · 第 {{attempt}} 次尝试 · 请求 {{requestId}}",
       "reply": "回复补件请求",
       "attachment": "此 PDF 将作为附件提交，不替换合同正文。",
+      "pending": "此 PDF 的用途将由负责人确认，提交时不会替换合同正文。",
+      "usage": "补件用途",
+      "asAttachment": "作为附件",
+      "deferUsage": "由负责人确认用途",
       "chooseFile": "选择补件 PDF",
       "invalidFiles": "请选择一个有效的 PDF，文件不超过 32 MiB。",
       "send": "提交补件",
       "sending": "正在提交补件…",
       "submitted": "补件已提交",
-      "receiptUnknown": "未确认补件是否提交成功。请对同一补件请求使用相同的 PDF 重试。"
+      "receiptUnknown": "未确认补件是否提交成功。请对同一补件请求使用相同的 PDF 和用途重试。"
+    },
+    "supplementDecision": {
+      "pending": "待负责人确认用途",
+      "completed": "补件用途已确认",
+      "source": "请求成员：{{memberId}}（{{expert}}）",
+      "material": "材料 {{materialId}} · 第 {{version}} 版",
+      "attachment": "确认为附件",
+      "revision": "确认为正文修订",
+      "revisionHint": "确认正文修订将更新合同正文并冻结原批次。",
+      "reason": "用途决定原因（必填）",
+      "confirm": "提交用途决定",
+      "attachmentOutcome": "补件已确认为附件，合同正文未变更。",
+      "revisionOutcome": "正文已更新至 {{version}}，原批次已冻结。",
+      "error": "未能确认补件用途决定。请检查当前卡片后重试。"
     },
     "submission": {
       "chooseFiles": "选择会审 PDF",
