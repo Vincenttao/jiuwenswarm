@@ -132,14 +132,16 @@ async def admit_native_chat(
         raise OSError("Unable to record contract review submission") from None
 
 
-async def authorize_native_intake(command: ContractReviewCommand, signing_key: bytes) -> str:
-    """Read the current source identity before minting a short-lived API token."""
-    from jiuwenswarm.server.runtime.session import session_metadata
+async def recheck_native_source(command: ContractReviewCommand) -> str:
+    """Verify the persisted source against current metadata without writing back."""
+    from jiuwenswarm.server.runtime.session import lifecycle, session_metadata
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
 
     session_id, actor = command.session_id, command.actor_id
-    project = command.target.get("project")
-    if not _session(session_id) or not _text(actor, 256) or not _text(project, 256):
+    project = command.target.get("project") if isinstance(command.target, Mapping) else None
+    tenant_user = TenantContext.current_user_id()
+    if (not _session(session_id) or not _text(actor, 256) or not _text(project, 256)
+            or (tenant_user and tenant_user != actor)):
         raise SourceForbidden("Invalid contract review source")
 
     def read_metadata():
@@ -147,17 +149,31 @@ async def authorize_native_intake(command: ContractReviewCommand, signing_key: b
         session = sessions / session_id
         if any(path.is_symlink() for path in (sessions, session, session / "metadata.json")):
             raise SourceForbidden("Invalid contract review source path")
-        return session_metadata.get_session_metadata(session_id)
+        state = lifecycle.state("session", session_id)
+        if (state.get("blocked") or state.get("write_blocked") or state.get("deleted")
+                or lifecycle.logically_archived(state) or lifecycle.session_paths(session_id)[1].exists()):
+            raise SourceForbidden("Contract review source unavailable")
+        return session_metadata.get_session_metadata(session_id, cache_bust=True, enable_writeback=False)
 
-    metadata = await asyncio.to_thread(read_metadata)
+    try:
+        metadata = await asyncio.to_thread(read_metadata)
+    except (OSError, ValueError, lifecycle.LifecycleError):
+        raise SourceForbidden("Contract review source unavailable") from None
     if not isinstance(metadata, Mapping) or (
         metadata.get("user_id") != actor or metadata.get("project_id") != project
         or metadata.get("session_id", session_id) != session_id
-        or metadata.get("archived") or metadata.get("is_archived")
+        or metadata.get("archived") or metadata.get("is_archived") or metadata.get("archive_time")
         or metadata.get("archived_at") or metadata.get("status") == "archived"
         or metadata.get("execution_blocked") or metadata.get("metadata_corrupted")
     ):
         raise SourceForbidden("Contract review source unavailable")
+    return project
+
+
+async def authorize_native_intake(command: ContractReviewCommand, signing_key: bytes) -> str:
+    """Read the current source identity before minting a short-lived API token."""
+    project = await recheck_native_source(command)
+    actor = command.actor_id
 
     def encode(data: bytes) -> bytes:
         return base64.urlsafe_b64encode(data).rstrip(b"=")
