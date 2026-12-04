@@ -255,6 +255,8 @@ class NativeSupplementRunner:
             payload={"action": "supplement", "member": request.member_id, "requestId": command.message_id},
         )
         ticket.raise_for_status()
+        if ticket.status_code not in (200, 201):
+            raise ValueError("Unexpected native supplement ticket status")
         upload_ticket = _response_object(ticket).get("token")
         if not _header(upload_ticket, 4096):
             raise ValueError("Invalid native supplement ticket")
