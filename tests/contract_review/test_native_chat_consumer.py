@@ -286,5 +286,20 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         cards = visible.json()["data"]["cards"]
                         self.assertEqual(matching, [card for card in cards if card["payload"].get("type") == "report"])
                         self.assertNotIn("must-not-be-stored", visible.text)
+
+                        # A divergent digest for an already committed revision must not replace it.
+                        plans["p1"]["confirmation"]["reports"] = [{"revision": 1, "digest": "e" * 64}]
+                        async with asyncio.timeout(4):
+                            while True:
+                                conflict = await client.get(snapshot_url, headers=headers)
+                                if conflict.status_code != 200 or not any(
+                                    card["payload"].get("type") == "report" for card in conflict.json()["data"]["cards"]
+                                ):
+                                    break
+                                await asyncio.sleep(0.02)
+                        self.assertNotIn("e" * 64, conflict.text)
+                        await asyncio.sleep(0.6)
+                        self.assertEqual(published, snapshot("original"))
+                        plans["p1"]["confirmation"]["reports"] = [{"revision": 1, "digest": "c" * 64}]
                         unauthorized.add("p1")
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
