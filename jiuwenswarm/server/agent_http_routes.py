@@ -872,6 +872,7 @@ _NATIVE_REVIEW_TRACE_EVENT_FIELDS = {
 def _native_review_execution_scope(
     request: Request, kind: str,
 ) -> tuple[str, str | None, int | None, str, tuple[str, int, int] | None]:
+    """Parse the query; the numeric detail key is a step sequence or report revision."""
     import re
     from urllib.parse import quote
 
