@@ -1043,6 +1043,58 @@ def _public_native_review_evidence(body: dict[str, Any], ref: tuple[str, int, in
     return {"materialId": material_id, "version": version, "page": page, "text": text}
 
 
+def _native_review_report_fields(body: dict[str, Any], fields: dict[str, type]) -> dict[str, Any]:
+    public = {}
+    for key, expected in fields.items():
+        value = body.get(key)
+        if type(value) is not expected or (expected is int and not 1 <= value <= _NATIVE_REVIEW_MAX_JAVA_INT):
+            raise ValueError("Invalid native report field")
+        if expected is str:
+            value.encode("utf-8")
+        public[key] = value
+    return public
+
+
+def _public_native_review_report(
+    body: dict[str, Any], plan_id: str, plan_rev: int, revision: int, digest: str,
+    roster: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    public = _native_review_report_fields(body, {
+        "planId": str, "rev": int, "revision": int, "digest": str, "bodyVersion": str,
+        "instruction": str, "requiresReview": bool,
+    })
+    if (public["planId"], public["rev"], public["revision"], public["digest"]) != (plan_id, plan_rev, revision, digest):
+        raise ValueError("Native report does not match the confirmed reference")
+
+    opinions = []
+    seen = set()
+    for row in _native_review_execution_rows(body, "opinions"):
+        entry = _native_review_report_fields(row, {"member": str, "expert": str, "attempt": int, "revision": int})
+        member = entry["member"]
+        if member in seen or member not in roster or entry["expert"] != roster[member][1]:
+            raise ValueError("Native report does not match the confirmed roster")
+        seen.add(member)
+        opinion = row.get("opinion")
+        if not isinstance(opinion, dict):
+            raise ValueError("Invalid native report opinion")
+        findings = []
+        for row in _native_review_execution_rows(opinion, "findings"):
+            finding = _native_review_report_fields(row, {"item": str, "result": str})
+            if "comment" in row:
+                finding.update(_native_review_report_fields(row, {"comment": str}))
+            basis = row.get("basis")
+            if not isinstance(basis, dict):
+                raise ValueError("Invalid native report citation")
+            finding["basis"] = _native_review_report_fields(basis, {
+                "materialId": str, "version": str, "page": int, "quote": str,
+            })
+            findings.append(finding)
+        opinions.append({**entry, "opinion": {"findings": findings}})
+    if seen != roster.keys():
+        raise ValueError("Native report is missing confirmed members")
+    return {**public, "opinions": opinions}
+
+
 async def _runtime_contract_review_execution(
     request: Request, agent_request: AgentRequest, message_id: str, kind: str,
 ) -> JSONResponse:
