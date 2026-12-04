@@ -496,6 +496,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       current = false;
       clearTimers();
       window.removeEventListener(receiptEvent, onSubmitted);
+      publishContractReviewRoster(sessionId, []);
     };
   }, [request, sessionId]);
 
