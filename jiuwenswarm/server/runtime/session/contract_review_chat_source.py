@@ -287,7 +287,15 @@ async def open_native_upload(command: ContractReviewCommand, file_ref: str) -> A
     if not _session(session_id) or not _token(file_ref) or (tenant_user and tenant_user != command.actor_id):
         raise PermissionError("Invalid contract review upload reference")
     try:
-        files = _attachments(command.message.get("files") if isinstance(command.message, Mapping) else None)
+        message = command.message if isinstance(command.message, Mapping) else {}
+        branch = getattr(command, "branch", "intake")
+        if branch == "supplement":
+            target = command.target if isinstance(command.target, Mapping) else {}
+            files = [_supplement_file(message.get("files"), target.get("role"), message.get("usageDecision"))]
+        elif branch == "intake":
+            files = _attachments(message.get("files"))
+        else:
+            raise ValueError("Invalid contract review upload branch")
     except ValueError:
         raise PermissionError("Invalid contract review upload reference") from None
     filename = next((item["filename"] for item in files if item["fileRef"] == file_ref), None)
