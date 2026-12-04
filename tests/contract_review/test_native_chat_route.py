@@ -333,6 +333,67 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual("REVISION_CONFLICT", stale.json()["error"]["code"])
                         self.assertNotIn("private", stale.text)
 
+    async def test_native_refresh_keeps_the_original_command_and_recovers_a_lost_ack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            command = store.submit("desktop", "alice", "original", "first", "intake",
+                                   {"content": "核对付款", "files": []}, {"project": "bridge"})
+            plan = {"intakeId": "i1", "planId": "P1", "rev": 1, "digest": "a" * 64, "instruction": "核对付款",
+                    "members": [{"specialty": "legal", "selectedExpert": "legal-1"}], "additions": []}
+            claimed = store.claim(now=10, lease_seconds=5)
+            self.assertTrue(store.complete(command.message_id, claimed.lease_token, plan, now=11))
+            current = dict(plan)
+            calls = []
+
+            def review_api(request):
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                calls.append(request.method)
+                if request.method == "GET":
+                    self.assertEqual("/v1/projects/bridge/plans/P1", request.url.path)
+                    return httpx.Response(200, json=current)
+                self.assertEqual("POST", request.method)
+                self.assertEqual("/v1/projects/bridge/plans/P1/refresh", request.url.path)
+                self.assertEqual({"rev": 1}, json.loads(request.content))
+                if current["rev"] != 1:
+                    return httpx.Response(409, json={"code": "REVISION_CONFLICT", "detail": "private"})
+                current.update(rev=2, digest="b" * 64,
+                               members=[{"specialty": "legal", "selectedExpert": "legal-2"}])
+                return httpx.Response(201, json={"rev": 2})
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            path = f"/api/v1/contract-review/commands/{command.message_id}/plan"
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(review_api)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                              return_value={"user_id": "alice", "project_id": "bridge"}), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        body = {"planId": "P1", "rev": 1}
+                        self.assertEqual(404, (await client.post(path, headers=dict(
+                            headers, **{"x-session-id": "different"}), json=body)).status_code)
+                        self.assertEqual(404, (await client.post(path, headers=headers,
+                                                                 json=dict(body, planId="P2"))).status_code)
+                        self.assertEqual(400, (await client.post(path, headers=headers,
+                                                                 json=dict(body, rev=True))).status_code)
+                        self.assertEqual([], calls)
+
+                        for _ in range(2):
+                            refreshed = await client.post(path, headers=headers, json=body)
+                            self.assertEqual(200, refreshed.status_code, refreshed.text)
+                            self.assertEqual({"messageId": command.message_id, "status": "plan_ready", "plan": current},
+                                             refreshed.json()["data"])
+                            self.assertEqual("no-store", refreshed.headers["cache-control"])
+                            self.assertNotIn("private", refreshed.text)
+                        self.assertEqual(["POST", "GET", "POST", "GET"], calls)
+
     async def test_only_the_originating_session_can_confirm_a_plan_and_replay_the_java_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
