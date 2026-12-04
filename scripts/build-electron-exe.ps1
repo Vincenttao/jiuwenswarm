@@ -1075,7 +1075,7 @@ if (-not $Iscc) {
 # The Office schema tree is the deepest payload path. Compress it before the
 # Inno Setup 6 MAX_PATH gate so the gate validates the payload that will
 # actually be packed, not the seed layout.
-$PayloadRoot = (Get-InnoSetupSourceRoot -ProjectRoot $ProjectRoot -SourceDir "$BuildDisplayName-Electron").TrimEnd('\')
+$PayloadRoot = $ElectronAppDir.TrimEnd('\')
 $OfficeSchemas = Join-Path $PayloadRoot 'resources\backend\_internal\jiuwenswarm\resources\agent\workspace\skills\workswarm-builtin\references\capabilities\ppt-creation\scripts\opc\schemas'
 if (Test-Path -LiteralPath $OfficeSchemas -PathType Container) {
     $OfficeSchemas = (Resolve-Path -LiteralPath $OfficeSchemas).ProviderPath
