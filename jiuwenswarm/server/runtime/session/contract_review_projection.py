@@ -211,26 +211,50 @@ def _read_snapshot(conn: sqlite3.Connection, scope: _Scope) -> dict[str, Any]:
     return {"highSequence": high_sequence, **buckets}
 
 
-def read_review_snapshot_readonly(
-    path: str | Path, *, host_id: str, session_id: str, project_id: str,
-) -> dict[str, Any]:
-    """Read an existing database without initializing or backfilling its projection."""
-    scope = _scope(host_id, session_id, project_id)
+@contextmanager
+def _readonly_projection(path: str | Path, *, timeout: float) -> Iterator[sqlite3.Connection]:
     uri = f"{Path(path).absolute().as_uri()}?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=30.0)) as conn, conn:
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout)) as conn, conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
-        schema = conn.execute("""
-            SELECT type, name FROM sqlite_master
-            WHERE name IN (
-                'contract_review_commands', 'contract_review_events',
-                'contract_review_entities', 'contract_review_event_conflicts'
-            )
-        """).fetchall()
-        if {(row["type"], row["name"]) for row in schema} == {("table", "contract_review_commands")}:
-            # The command-store consumer owns the one-time projection backfill.
-            return {"highSequence": 0, **{bucket: [] for bucket in _BUCKETS.values()}}
-        return _read_snapshot(conn, scope)
+        yield conn
+
+
+def _is_legacy_projection(conn: sqlite3.Connection) -> bool:
+    schema = conn.execute("""
+        SELECT type, name FROM sqlite_master
+        WHERE name IN (
+            'contract_review_commands', 'contract_review_events',
+            'contract_review_entities', 'contract_review_event_conflicts'
+        )
+    """).fetchall()
+    # The command-store consumer owns the one-time projection backfill.
+    return {(row["type"], row["name"]) for row in schema} == {("table", "contract_review_commands")}
+
+
+def read_review_snapshot_readonly(
+    path: str | Path, *, host_id: str, session_id: str, project_id: str,
+    event_page: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Read current state and optionally an (after, limit) sequence page in one snapshot."""
+    scope = _scope(host_id, session_id, project_id)
+    with _readonly_projection(path, timeout=30.0) as conn:
+        legacy = _is_legacy_projection(conn)
+        snapshot = {"highSequence": 0, **{bucket: [] for bucket in _BUCKETS.values()}} if legacy else _read_snapshot(conn, scope)
+        if event_page is not None:
+            snapshot["eventSequences"] = [] if legacy else [row[0] for row in conn.execute("""
+                SELECT sequence FROM contract_review_events
+                WHERE host_id = ? AND session_id = ? AND project_id = ? AND sequence > ?
+                ORDER BY sequence LIMIT ?
+            """, (*scope, *event_page))]
+        return snapshot
+
+
+def read_review_head_readonly(path: str | Path, *, host_id: str, session_id: str, project_id: str) -> int:
+    """Probe the scoped head without reading payloads or backfilling the database."""
+    scope = _scope(host_id, session_id, project_id)
+    with _readonly_projection(path, timeout=0.1) as conn:
+        return 0 if _is_legacy_projection(conn) else _high_sequence(conn, scope)
 
 
 class ContractReviewProjectionStore:
