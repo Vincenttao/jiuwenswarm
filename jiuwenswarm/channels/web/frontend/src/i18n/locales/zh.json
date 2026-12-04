@@ -24,8 +24,19 @@
     "accepted": "会审批次已确认，运行 ID：{{runId}}",
     "missingSpecialist": "会审方案中有专家尚未选定，无法确认。",
     "invalidPlan": "当前会审方案无法确认。",
-    "conflict": "会审方案已变更。请重新打开此会话并查看最新方案。",
+    "conflict": "会审方案已变更。请重新打开方案查看最新版本。",
     "error": "无法完成会审请求，请重试。",
+    "edit": {
+      "choose": "为{{specialty}}选择专家",
+      "remove": "移除{{specialty}}",
+      "add": "添加{{specialty}}",
+      "expert": "专家",
+      "selectExpert": "请选择专家",
+      "reason": "调整原因（必填）",
+      "save": "保存调整",
+      "cancel": "取消",
+      "error": "未能保存调整，请重试。"
+    },
     "submission": {
       "chooseFiles": "选择会审 PDF",
       "fileHint": "请选择 1 至 8 个 PDF（每个最多 32 MiB），并在聊天输入框中填写会审要求。",
