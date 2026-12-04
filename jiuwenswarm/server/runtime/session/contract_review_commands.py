@@ -80,6 +80,22 @@ class ContractReviewCommandStore:
                 ON contract_review_commands(sequence) WHERE receipt IS NULL
             """)
 
+    @staticmethod
+    def read_scoped(
+        path: Path, *, host_id: str, actor_id: str, session_id: str, message_id: str,
+    ) -> ContractReviewCommand | None:
+        """Read a scoped command without initializing or modifying the queue."""
+        sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        if any(candidate.is_symlink() for candidate in (path, *sidecars)) or not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("""
+                SELECT * FROM contract_review_commands
+                WHERE host_id = ? AND actor_id = ? AND session_id = ? AND message_id = ?
+            """, (host_id, actor_id, session_id, message_id)).fetchone()
+            return _record(row) if row is not None else None
+
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self.path, timeout=30.0)) as conn, conn:
