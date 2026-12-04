@@ -571,8 +571,38 @@ Write-Host "Test: $Test  FrontendOnly: $FrontendOnly`n" -ForegroundColor Gray
 # ── 1. Install Python dependencies ────────────────────────────────────────────
 if (-not $FrontendOnly) {
     Write-Host "`n[1/6] Installing Python dependencies for Windows x64..." -ForegroundColor Yellow
+    if ($GatewayWheelOverride) {
+        # AC19–22：本地测试用 Gateway wheel 覆盖。官方 uv.lock 与默认 venv 都不变，
+        # 覆盖发生在一个独立的测试 venv（UV_PROJECT_ENVIRONMENT 指向仓库内固定
+        # 路径），并由下面同一条 --locked 同步创建，因此依赖仍严格来自锁文件。
+        $env:UV_PROJECT_ENVIRONMENT = $GatewayWheelVenvPath
+        $UvProjectEnvironmentOverridden = $true
+        Write-Host "[gateway-wheel] Isolated test venv: $GatewayWheelVenvPath" -ForegroundColor Yellow
+    }
     uv sync --locked --extra dev --extra cua --python-platform x86_64-pc-windows-msvc
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) {
+        if ($GatewayWheelOverride) {
+            throw "Locked dependency sync for the isolated Gateway wheel test venv failed."
+        }
+        exit $LASTEXITCODE
+    }
+    if ($GatewayWheelOverride) {
+        # venv 解释器交给 uv 自己解析，避免硬编码 Scripts\python.exe 的路径假设。
+        $VenvPythonOutput = & uv run --no-sync python -c "import sys; print(sys.executable)"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not discover the Gateway wheel test venv interpreter: $GatewayWheelVenvPath"
+        }
+        $VenvPython = ([string]($VenvPythonOutput | Select-Object -Last 1)).Trim()
+        if (-not $VenvPython -or -not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
+            throw "Gateway wheel test venv interpreter not found: $VenvPython"
+        }
+        # 只替换 Gateway 本身（--no-deps），强制重装以覆盖锁内版本。
+        uv pip install --no-deps --reinstall --python $VenvPython "$GatewayWheelFullPath"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installing the local Gateway wheel into the isolated test venv failed: $GatewayWheelFullPath"
+        }
+        Write-Host "[gateway-wheel] Gateway replaced by local wheel: $GatewayWheelFullPath" -ForegroundColor Yellow
+    }
 } else {
     Write-Host "`n[1/6] Skipping Python dependencies (FrontendOnly)" -ForegroundColor Gray
 }
