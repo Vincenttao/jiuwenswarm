@@ -14,7 +14,9 @@ export interface SupplementDecisionCard extends SupplementCard {
 const usages = ['attachment', 'revision'] as const;
 type Usage = (typeof usages)[number];
 
-export type SupplementDecisionOutcome = { usage: 'attachment' } | { usage: 'revision'; bodyVersion: string };
+export type SupplementDecisionOutcome =
+  | { usage: 'attachment' }
+  | { usage: 'revision'; bodyVersion: string; runFrozen: boolean };
 export type DecideSupplement = (card: SupplementDecisionCard, usage: Usage, reason: string) => Promise<void>;
 
 export function readSupplementDecisionOutcome(
@@ -28,12 +30,14 @@ export function readSupplementDecisionOutcome(
   const { bodyVersion, runFrozen } = result;
   const version = typeof bodyVersion === 'string' && /^V[1-9][0-9]*$/.test(bodyVersion)
     ? Number(bodyVersion.slice(1)) : 0;
-  const validVersion = Number.isSafeInteger(version) && version > 0 && bodyVersion === `V${version}`;
+  const validVersion = Number.isSafeInteger(version) && version > 0 && version <= 0x7fffffff &&
+    bodyVersion === `V${version}`;
   if (usage === 'revision') {
-    return runFrozen === true && typeof bodyVersion === 'string' && validVersion && version >= 2
-      ? { usage, bodyVersion } : null;
+    if (typeof bodyVersion !== 'string' || !validVersion) return null;
+    return runFrozen === false || (runFrozen === true && version >= 2)
+      ? { usage, bodyVersion, runFrozen } : null;
   }
-  return runFrozen === false && (bodyVersion == null || validVersion) ? { usage } : null;
+  return (runFrozen === undefined || runFrozen === false) && (bodyVersion == null || validVersion) ? { usage } : null;
 }
 
 export function ContractReviewSupplementDecision({ card, outcome, decide }: {
@@ -82,7 +86,12 @@ export function ContractReviewSupplementDecision({ card, outcome, decide }: {
       {outcome ? (
         <p role="status" data-testid="contract-review-supplement-decision-outcome" data-variant={outcome.usage}>
           {outcome.usage === 'revision'
-            ? t('contractReview.supplementDecision.revisionOutcome', { version: outcome.bodyVersion })
+            ? t(
+                outcome.runFrozen
+                  ? 'contractReview.supplementDecision.revisionOutcome'
+                  : 'contractReview.supplementDecision.unchangedRevisionOutcome',
+                { version: outcome.bodyVersion },
+              )
             : t('contractReview.supplementDecision.attachmentOutcome')}
         </p>
       ) : (
