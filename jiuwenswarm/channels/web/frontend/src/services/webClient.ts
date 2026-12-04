@@ -100,12 +100,26 @@ function logDevWsTraffic(entry: DevWsLogEntry): void {
 
   const data = entry.data as Record<string, unknown> | null;
   if (data && typeof data === 'object') {
+    const params = data.params as Record<string, unknown> | null | undefined;
+    const contractReview =
+      data.method === 'chat.send' && params && Object.prototype.hasOwnProperty.call(params, 'contract_review')
+        ? params.contract_review
+        : undefined;
+
     if (data.event === 'client.operation') entry = { ...entry, data: { type: data.type, event: data.event } };
     else if (data.type === 'res') entry = { ...entry, data: { type: data.type, id: data.id, ok: data.ok, code: data.code } };
     else if (typeof data.event === 'string' && data.event.startsWith('webui.')) {
       entry = { ...entry, data: { type: data.type, event: data.event } };
     }
     else if (data.method === 'webui.dispatch') entry = { ...entry, data: { type: data.type, id: data.id, method: data.method } };
+    else if (
+      data.type === 'req' &&
+      typeof data.method === 'string' &&
+      (data.method.startsWith('contract_review.') ||
+        (contractReview !== null && typeof contractReview === 'object' && !Array.isArray(contractReview)))
+    ) {
+      entry = { ...entry, data: { type: data.type, id: data.id, method: data.method } };
+    }
     else if ('request_context' in data) {
       const { request_context: _context, ...safe } = data;
       entry = { ...entry, data: safe };
