@@ -419,6 +419,8 @@ interface TimelineView {
   snapshot: ReturnType<typeof readSnapshot>;
   progress: { messageId: string; state: ReceiptProgress }[];
   remove: (messageId: string) => void;
+  canReply: (card: SupplementCard) => boolean;
+  requestSupplement: SupplementRequest;
 }
 
 function isReceiptId(value: unknown): value is string {
