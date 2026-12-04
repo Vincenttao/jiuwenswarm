@@ -2,12 +2,20 @@
   "contractReview": {
     "title": "Contract review",
     "open": "View review plan",
+    "revision": "Revision {{rev}}",
     "instruction": "Original instruction",
     "specialists": "Review specialists",
+    "specialty": {
+      "legal": "Legal",
+      "finance": "Finance",
+      "structure": "Structural Engineering",
+      "cost": "Cost",
+      "construction-management": "Construction Management"
+    },
     "unassigned": "Not selected",
     "page": "Page {{page}}",
-    "confirm": "Confirm and start review",
-    "accepted": "Review started. Run ID: {{runId}}",
+    "confirm": "Confirm review plan",
+    "accepted": "Review batch confirmed. Run ID: {{runId}}",
     "missingSpecialist": "A required specialist has not been selected. The plan cannot be confirmed.",
     "invalidPlan": "This review plan cannot be confirmed.",
     "conflict": "The review plan has changed. Reopen this conversation to see the latest plan.",
