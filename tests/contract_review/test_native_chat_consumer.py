@@ -102,3 +102,93 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(["/v1/projects/bridge/intakes", "/v1/projects/bridge/intakes/i1/materials/attached-pdf",
                               "/v1/projects/bridge/contracts/C1/plans", "/v1/projects/bridge/intakes",
                              "/v1/projects/bridge/intakes/scan/materials/attached-pdf"], seen)
+
+    async def test_lifespan_restores_confirmed_experts_without_the_original_confirm_response(self):
+        from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            sessions = Path(directory) / "agent" / "sessions"
+            path = sessions.parent / "contract_review_commands.sqlite"
+            store = ContractReviewCommandStore(path)
+            plans = {}
+            unauthorized = set()
+            for index, session in enumerate(("original", "original", "other"), start=1):
+                command = store.submit("desktop", "alice", session, f"key-{index}", "intake",
+                                       {"content": "核对计量", "files": []}, {"project": "bridge"})
+                lease = store.claim(now=10, lease_seconds=5)
+                draft = {"planId": f"p{index}", "intakeId": f"i{index}", "rev": 1, "digest": "a" * 64}
+                self.assertTrue(store.complete(command.message_id, lease.lease_token, draft, now=11))
+                confirmation = {
+                    "hostInstance": "desktop", "sessionId": "forged" if index == 3 else session,
+                    "messageId": command.message_id, "runId": f"run-{index}",
+                    "members": [
+                        {"memberId": f"m-{index}-legal", "specialty": "legal", "expert": "legal-v1"},
+                        {"memberId": f"m-{index}-finance", "specialty": "finance", "expert": "finance-v1"},
+                    ],
+                }
+                plans[draft["planId"]] = dict(draft, rev=2, digest="b" * 64, runId=confirmation["runId"],
+                                               confirmation=confirmation)
+            projected = ContractReviewProjectionStore(path)
+
+            def upstream(request):
+                self.assertEqual("GET", request.method, "recovery must never call confirm or dispatch")
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                _, _, _, project, resource, plan_id, *tail = request.url.path.split("/")
+                self.assertEqual(("bridge", "plans"), (project, resource))
+                if plan_id in unauthorized:
+                    return httpx.Response(403)
+                return httpx.Response(200, json={} if tail else plans[plan_id])
+
+            original_client = httpx.AsyncClient
+
+            def client_factory(*args, **kwargs):
+                return original_client(*args, **kwargs, transport=httpx.MockTransport(upstream))
+
+            def metadata(session_id, **_):
+                if session_id in ("original", "other"):
+                    return {"user_id": "alice", "project_id": "bridge"}
+                return None
+
+            def snapshot(session):
+                return projected.read_review_snapshot(host_id="desktop", session_id=session, project_id="bridge")
+
+            with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                          "REVIEW_API_URL": "http://review.test",
+                                          "REVIEW_WORKBENCH_SIGNING_KEY": "fixture-native-roster-key-with-32-bytes",
+                                          "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "gateway-test-token",
+                                          "JIUWENSWARM_EDITION": "personal"}), \
+                    patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=sessions), \
+                    patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", side_effect=metadata), \
+                    patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"), \
+                    patch("httpx.AsyncClient", side_effect=client_factory):
+                app = build_http_app(AppServices())
+                expected_tasks = {f"m-{index}-{role}" for index in (1, 2) for role in ("legal", "finance")}
+                self.assertEqual([], snapshot("original")["tasks"])
+                async with app.router.lifespan_context(app):
+                    async with asyncio.timeout(4):
+                        while not snapshot("original")["tasks"] or len(snapshot("original")["tasks"]) < 4:
+                            await asyncio.sleep(0.02)
+                    recovered = snapshot("original")
+                    self.assertEqual(5, len(recovered["members"]))
+                    self.assertEqual(expected_tasks, {task["payload"]["memberId"] for task in recovered["tasks"]})
+                    self.assertEqual({"run-1", "run-2"}, {task["payload"]["runId"] for task in recovered["tasks"]})
+                    self.assertEqual({"PENDING_DISPATCH"}, {task["payload"]["state"] for task in recovered["tasks"]})
+                    self.assertEqual([], snapshot("other")["tasks"])
+                    headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                               "x-jiuwen-gateway-internal": "gateway-test-token"}
+                    snapshot_url = "/api/v1/contract-review/snapshot"
+                    async with original_client(transport=httpx.ASGITransport(app=app), base_url="http://host") as client:
+                        response = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        public = response.json()["data"]
+                        self.assertEqual(expected_tasks, {task["payload"]["memberId"] for task in public["tasks"]})
+                        self.assertEqual(5, len(public["members"]))
+                        self.assertEqual(recovered["highSequence"], public["highSequence"])
+                        unauthorized.add("p2")
+                        self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
+                        unauthorized.clear()
+
+                # A second host lifespan over the same DB cannot duplicate a member/task or advance the feed.
+                async with app.router.lifespan_context(app):
+                    await asyncio.sleep(0.6)
+                    self.assertEqual(recovered, snapshot("original"))
