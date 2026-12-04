@@ -1499,6 +1499,97 @@ def _confirmation_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return body
 
 
+async def _runtime_contract_review_supplement_decision(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    import re
+    import sqlite3
+
+    from jiuwenswarm.common import utils
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import _text, recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore, native_intake_binding
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import _segment
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+    raw = await request.body()
+    try:
+        body = json.loads(raw, object_pairs_hook=_confirmation_json_object) if len(raw) <= 64 * 1024 else None
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict) or body.keys() != {"cardId", "usageDecision", "reason"}:
+        return respond({"code": "INVALID_REQUEST"}, 400)
+    card_id, usage, reason = body["cardId"], body["usageDecision"], body["reason"]
+    if not isinstance(card_id, str) or usage not in ("attachment", "revision") or not _text(reason, 4096):
+        return respond({"code": "INVALID_REQUEST"}, 400)
+    if not re.fullmatch(r"supplement-decision-[0-9a-f]{64}", card_id):
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    binding = native_intake_binding(command)
+    if binding is None:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    _, _, plan_id, _ = binding
+
+    try:
+        with bind_control_tenant(agent_request):
+            queue = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
+            stored = await asyncio.to_thread(
+                ContractReviewCommandStore.read_native_supplement_decision, queue, command, card_id,
+            )
+            if stored is None:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            decision, run_id, plan_rev, member = stored
+            plan = _native_review_execution_body(await _request_native_review_plan(command, plan_id))
+            if isinstance(plan, int):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404) if plan == 404 else respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            proof = _parse_confirmation(plan, command, binding)
+            if proof is None or (proof.run_id, proof.plan_rev) != (run_id, plan_rev) or member not in proof.members:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if proof.supplement_decisions is None:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            for current in proof.supplement_decisions:
+                if (current.member_id, current.attempt, current.submission_id) == (
+                    decision.member_id, decision.attempt, decision.submission_id,
+                ) and current != decision:
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+            # The card may no longer be actionable. Java decides whether this occurrence
+            # is stale or an idempotent replay; never substitute another occurrence.
+            path = f"/members/{_segment(decision.member_id)}/supplements/{_segment(decision.submission_id)}/decision"
+            result = await _request_native_review_api(command, path, post_body={
+                "attempt": decision.attempt, "usageDecision": usage, "reason": reason,
+            })
+            await recheck_native_source(command)
+            status = result if isinstance(result, int) else result.status_code
+            if status == 409:
+                return respond({"code": "SUPPLEMENT_DECISION_CONFLICT"}, 409)
+            receipt = _native_review_execution_body(result)
+            if receipt == 404:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if receipt == 400:
+                return respond({"code": "INVALID_REQUEST"}, 400)
+            if (not isinstance(receipt, dict) or receipt.get("submissionId") != decision.submission_id
+                    or receipt.get("usageDecision") != usage or not _text(receipt.get("bodyVersion"), 128)
+                    or type(receipt.get("runFrozen")) is not bool):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            return respond({
+                "messageId": command.message_id, "cardId": card_id, "submissionId": decision.submission_id,
+                "usageDecision": usage, "bodyVersion": receipt["bodyVersion"], "runFrozen": receipt["runFrozen"],
+            })
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, sqlite3.Error, ValueError, RecursionError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+
 async def _runtime_contract_review_confirm(
     request: Request, agent_request: AgentRequest, message_id: str,
 ) -> JSONResponse:
