@@ -16,6 +16,10 @@ Authorizer = Callable[[ContractReviewCommand], Awaitable[str]]
 FileOpener = Callable[[ContractReviewCommand, str], Awaitable[AsyncIterable[bytes]]]
 
 
+class SourceForbidden(PermissionError):
+    """The source no longer authorizes the persisted command."""
+
+
 def _required_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Missing or invalid {field}")
