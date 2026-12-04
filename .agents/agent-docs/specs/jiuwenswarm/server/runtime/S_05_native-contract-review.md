@@ -110,4 +110,4 @@ Java 仅向带有效来源绑定的确认回执提供已提交的报告引用。
 .\scripts\build-electron-exe.ps1 -Test -NoSign -SkipInstaller -GatewayWheelPath C:\path\to\agent_gateway-0.0.1-py3-none-any.whl
 ```
 
-脚本在独立虚拟环境同步锁定依赖，然后安装指定的 Gateway wheel。PyInstaller 使用该环境，冻结后端的验证子进程会检查原生会审 RPC 能否到达预期的权限边界。联调产物位于 `dist/native-gateway-wheel-test/`。正式构建仍从 WorkSwarm 依赖锁取得 Gateway。
+脚本在独立虚拟环境同步锁定依赖，然后安装指定的 Gateway wheel。编译和冻结校验使用临时数据根及旧布局开关，避开构建期的用户数据迁移。PyInstaller 使用测试虚拟环境，冻结后端的验证子进程会检查原生会审 RPC 能否到达预期的权限边界。联调产物位于 `dist/native-gateway-wheel-test/`。正式构建仍从 WorkSwarm 依赖锁取得 Gateway。
