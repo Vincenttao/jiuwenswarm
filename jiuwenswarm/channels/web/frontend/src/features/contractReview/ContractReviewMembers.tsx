@@ -1,14 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MemberListItem } from '../../components/teamArea/MemberListItem';
+import type { MemberListItem } from '../../components/teamArea/MemberListItem';
+import { Button } from '../../components/ui/Button/Button';
 import { useContractReviewRoster, type ContractReviewRosterMember } from './contractReviewRoster';
 
-export function ContractReviewMembers({ sessionId }: { sessionId: string }) {
-  const roster = useContractReviewRoster(sessionId);
-  return roster.length ? <RosterList key={sessionId} roster={roster} /> : null;
+type MemberRowProps = Pick<ComponentProps<typeof MemberListItem>, 'member' | 'selected' | 'compact' | 'onClick'>;
+type MemberRowComponent = ComponentType<MemberRowProps>;
+
+// Standalone use does not need the team runtime and avatar queries of the native row.
+function ReviewMemberButton({ member, selected, onClick }: MemberRowProps) {
+  return (
+    <Button
+      size="sm"
+      variant="quiet"
+      aria-pressed={selected}
+      onClick={onClick}
+      data-testid="team-area-member-item"
+      data-variant={member.member_id}
+    >
+      {member.name}
+    </Button>
+  );
 }
 
-function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
+export function ContractReviewMembers({ sessionId, MemberRow = ReviewMemberButton }: {
+  sessionId: string;
+  MemberRow?: MemberRowComponent;
+}) {
+  const roster = useContractReviewRoster(sessionId);
+  return roster.length ? <RosterList key={sessionId} roster={roster} MemberRow={MemberRow} /> : null;
+}
+
+function RosterList({ roster, MemberRow }: {
+  roster: readonly ContractReviewRosterMember[];
+  MemberRow: MemberRowComponent;
+}) {
   const { t } = useTranslation();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = roster.find((member) => member.key === selectedKey);
