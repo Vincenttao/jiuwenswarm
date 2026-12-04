@@ -9,6 +9,7 @@
     "title": "Contract review",
     "open": "View review plan",
     "revision": "Revision {{rev}}",
+    "reportPublished": "Report published",
     "instruction": "Original instruction",
     "specialists": "Review specialists",
     "roster": {
