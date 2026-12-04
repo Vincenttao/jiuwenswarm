@@ -9,6 +9,7 @@
     "title": "合同会审",
     "open": "查看会审方案",
     "revision": "第 {{rev}} 版",
+    "reportPublished": "报告已发布",
     "instruction": "原始指令",
     "specialists": "会审专家",
     "roster": {
