@@ -150,14 +150,44 @@ function readExpert(entity: Record<string, unknown> | undefined): SnapshotExpert
   return { kind: 'expert', key, messageId, planId, runId, memberId, specialty, expert };
 }
 
+interface ReportRef {
+  id: string;
+  messageId: string;
+  planId: string;
+  planRev: number;
+  runId: string;
+  revision: number;
+}
+
+function positiveInt32(value: unknown): value is number {
+  return positiveInteger(value) && value <= 0x7fffffff;
+}
+
+function readReportRef(entityId: unknown, payload: Record<string, unknown>): ReportRef | null {
+  const { messageId, planId, planRev, runId, revision, digest } = payload;
+  if (
+    !nonBlank(messageId) || !nonBlank(planId) || !nonBlank(runId) ||
+    !positiveInt32(planRev) || !positiveInt32(revision) ||
+    typeof digest !== 'string' || digest.length !== 64 || !/^[0-9a-f]{64}$/.test(digest) ||
+    entityId !== `${runId}:report:${revision}`
+  ) return null;
+  return { id: entityId, messageId, planId, planRev, runId, revision };
+}
+
 function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
   const snapshot = record(value);
   const refs = new Map<string, PlanRef>();
+  const reportRefs: ReportRef[] = [];
   if (Array.isArray(snapshot?.cards)) {
     for (const value of snapshot.cards) {
       const card = record(value);
       const payload = record(card?.payload);
       if (card?.kind !== 'card' || !payload) continue;
+      if (payload.type === 'report') {
+        const report = readReportRef(card.entity_id, payload);
+        if (report) reportRefs.push(report);
+        continue;
+      }
       const { messageId, planId, rev } = payload;
       if (!nonBlank(messageId) || unavailable.has(messageId) || !nonBlank(planId) ||
           typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) continue;
@@ -198,7 +228,18 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
       }
     }
   }
-  return { cards: [...refs.values()], coordinator, experts: [...experts.values()] };
+
+  const roster = [...experts.values()];
+  const runs = new Set(roster.map(({ messageId, planId, runId }) => JSON.stringify([messageId, planId, runId])));
+  const reports = new Map<string, ReportRef>();
+  for (const report of reportRefs) {
+    const { id, messageId, planId, planRev, runId } = report;
+    const plan = refs.get(messageId);
+    // The plan card records the intake revision, not necessarily the one confirmed for the run.
+    if (!plan || plan.planId !== planId || planRev < plan.rev) continue;
+    if (runs.has(JSON.stringify([messageId, planId, runId])) && !reports.has(id)) reports.set(id, report);
+  }
+  return { cards: [...refs.values()], reports: [...reports.values()], coordinator, experts: roster };
 }
 
 function eligibleCandidates(values: unknown): string[] {
