@@ -236,6 +236,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                                      if task["payload"]["memberId"] == "m-2-legal")
                         self.assertEqual({"state": "ACCEPTED", "revision": 1}, legal["activity"]["opinion"])
                         live["activity"][0]["memberState"] = "DELIVERY_FAILED"
+                        live["activity"][0]["retryable"] = True
                         live["activity"][0]["opinion"] = {"state": "REJECTED", "revision": 1, "reasonCode": "CITATION_REJECTED"}
                         checked = await client.get(snapshot_url, headers=headers)
                         self.assertEqual(200, checked.status_code, checked.text)
@@ -243,6 +244,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                                      if task["payload"]["memberId"] == "m-2-legal")
                         self.assertEqual({"state": "REJECTED", "revision": 1, "reasonCode": "CITATION_REJECTED"},
                                          legal["activity"]["opinion"])
+                        self.assertIs(legal["activity"]["retryable"], True)
 
                         unauthorized.add("p2")
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
