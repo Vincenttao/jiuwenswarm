@@ -443,7 +443,7 @@ function EvidencePreview({ id, scope, selection: { ref, target }, request, onClo
     const view = await requestExecutionView(request, 'evidence', evidenceScope);
     return readEvidencePage(view, target);
   }, [request, evidenceScope, target]);
-  const { view, failed } = useExecutionView(load, onClose);
+  const { view, failed, denied } = useExecutionView(load);
 
   return (
     <section id={id} aria-labelledby={titleId} className="space-y-2 rounded-md border border-border p-2"
@@ -455,11 +455,14 @@ function EvidencePreview({ id, scope, selection: { ref, target }, request, onClo
       {view ? (
         <>
           <div className="flex flex-wrap gap-2 text-text-muted">
+            <span>{t(`${copy}.evidenceMaterialId`, { materialId: view.materialId })}</span>
             <span>{t(`${copy}.evidenceVersion`, { version: view.version })}</span>
             <span>{t('contractReview.page', { page: view.page })}</span>
           </div>
           <p className="whitespace-pre-wrap break-words">{view.text}</p>
         </>
+      ) : denied ? (
+        <p role="status" className="text-text-muted">{t(`${copy}.evidenceUnavailable`)}</p>
       ) : <ViewNotice failed={failed} />}
     </section>
   );
