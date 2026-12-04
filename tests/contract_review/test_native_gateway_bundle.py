@@ -24,6 +24,8 @@ def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync(
     assert "$env:JIUWENSWARM_HOME = $GatewayWheelBuildData" in source
     assert '$env:JIUWENSWARM_DATA_LAYOUT = "legacy"' in source
     assert source.index("$env:JIUWENSWARM_DATA_DIR = $GatewayWheelBuildData") < freeze
+    assert source.index('$env:UV_PYTHON = "3.11"') < sync
+    assert "$env:UV_PYTHON = $PreviousUvPython" in source
 
     assert 'Join-Path $ProjectRoot "build\\native-gateway-wheel-venv"' in source
     assert 'Join-Path $ProjectRoot "dist\\native-gateway-wheel-test"' in source
