@@ -69,9 +69,31 @@ class NativeIntakeRunner:
             raise ValueError("Native API receipt must be an object")
         return receipt
 
+    def _claim_for_host(self, host_id: str, now: float, lease_seconds: float) -> ContractReviewCommand | None:
+        # Use the store's transaction and row decoder so this is the same lease
+        # protocol as an unscoped claim, without leasing another host's rows.
+        until = now + lease_seconds
+        if not math.isfinite(now) or not math.isfinite(until) or until <= now:
+            raise ValueError("Lease must expire at a finite time after now")
+        with self._store._transaction() as conn:
+            row = conn.execute("""
+                SELECT sequence FROM contract_review_commands
+                WHERE host_id = ? AND branch = 'intake' AND receipt IS NULL
+                    AND (lease_until IS NULL OR lease_until <= ?)
+                ORDER BY sequence LIMIT 1
+            """, (host_id, now)).fetchone()
+            if row is None:
+                return None
+            sequence = row["sequence"]
+            conn.execute("""
+                UPDATE contract_review_commands SET lease_token = ?, lease_until = ?
+                WHERE sequence = ?
+            """, (uuid.uuid4().hex, until, sequence))
+            return self._store._read_sequence(conn, sequence)
+
     async def run_once(
         self, *, now: float | None = None, lease_seconds: float = 60,
-        finish_forbidden: bool = False,
+        finish_forbidden: bool = False, host_id: str | None = None,
     ) -> bool:
         """Return whether a receipt was committed; retryable failures keep their lease."""
         started = time.monotonic()
