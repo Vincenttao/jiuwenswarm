@@ -81,7 +81,7 @@ class NativeIntakeRunner:
 
     async def _run_intake(self, command: ContractReviewCommand, token: str) -> dict[str, Any]:
         project = _segment(_required_text(command.target.get("project"), "project"))
-        project_path = f"/projects/{project}"
+        project_path = f"/v1/projects/{project}"
         files = command.message.get("files")
         if not isinstance(files, list):
             raise ValueError("Intake requires a list of files")
@@ -98,12 +98,16 @@ class NativeIntakeRunner:
             materials.append((role, ref, _segment(ref)))
         if sum(role == "contract" for role, _, _ in materials) != 1:
             raise ValueError("Intake requires exactly one contract PDF")
-        materials.sort(key=lambda material: material[0] != "contract")
 
         intake = await self._request(
             "POST", f"{project_path}/intakes", token,
-            json={"messageId": command.message_id, "submissionKey": command.submission_key,
-                  "content": command.message.get("content")},
+            json={
+                "hostInstance": command.host_id,
+                "sessionId": command.session_id,
+                "messageId": command.message_id,
+                "instruction": command.message.get("content"),
+                "attachments": [{"fileRef": ref, "role": role} for role, ref, _ in materials],
+            },
         )
         intake_id = _required_text(intake.get("intakeId"), "intakeId")
         intake_path = f"{project_path}/intakes/{_segment(intake_id)}"
@@ -111,12 +115,13 @@ class NativeIntakeRunner:
         body_version = ""
         attachments: list[str] = []
         material_ids: set[str] = set()
-        for role, ref, encoded_ref in materials:
+        # Upload the contract first without changing registration order.
+        for role, ref, encoded_ref in sorted(materials, key=lambda material: material[0] != "contract"):
             stream = await self._open_file(command, ref)
             try:
                 material = await self._request(
                     "PUT", f"{intake_path}/materials/{encoded_ref}", token,
-                    params={"role": role}, content=stream,
+                    content=stream,
                 )
             finally:
                 close = getattr(stream, "aclose", None)
