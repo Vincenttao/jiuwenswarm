@@ -249,6 +249,16 @@ function RosterList({ sessionId, roster, request }: {
                 sessionId={sessionId}
                 request={request}
               />
+              {/* The drawer only retries the attempt the roster currently reports as failed. */}
+              <ContractReviewMemberRetry
+                key={JSON.stringify([
+                  selected.key, selected.messageId, selected.runId, selected.memberId,
+                  selected.activity?.attempt, selected.activity?.memberState, selected.activity?.retryable,
+                ])}
+                sessionId={sessionId}
+                expert={selected}
+                request={request}
+              />
               {renderGraph(selected)}
             </>
           )}
