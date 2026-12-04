@@ -679,6 +679,37 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       publish();
     }
 
+    function stopFeed() {
+      feed?.stop();
+      feed = null;
+    }
+
+    function startFeed() {
+      stopFeed();
+      if (!current || denied || !rawSnapshot) return;
+      feed = startContractReviewFeed({
+        request,
+        sessionId,
+        unavailable: isUnavailable,
+        live: () => current && !denied && rawSnapshot !== null,
+        snapshot: () => rawSnapshot,
+        applied(next) {
+          if (!current || denied) return;
+          rawSnapshot = next;
+          snapshot = readSnapshot(next, unavailable);
+          publish();
+        },
+        reset() {
+          if (!current || denied) return;
+          rawSnapshot = null;
+          void loadSnapshot();
+        },
+        denied() {
+          denySession();
+        },
+      });
+    }
+
     async function loadSnapshot() {
       if (!current || denied) return;
       if (snapshotInFlight) {
