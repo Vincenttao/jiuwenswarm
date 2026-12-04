@@ -267,6 +267,11 @@ async def open_native_upload(command: ContractReviewCommand, file_ref: str) -> A
     if filename is None:
         raise PermissionError("Invalid contract review upload reference")
 
+    # Commands recorded before admission checked filenames still need the same binding.
+    if _is_managed_upload(file_ref, filename):
+        project = command.target.get("project") if isinstance(command.target, Mapping) else None
+        await asyncio.to_thread(_require_managed_upload, session_id, command.actor_id, project, file_ref, filename)
+
     # Pin the trusted tenant context even if iteration happens in another task.
     context = copy_context()
 
