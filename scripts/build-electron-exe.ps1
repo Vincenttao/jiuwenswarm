@@ -29,7 +29,8 @@ param(
     [switch]$Test,
     [switch]$FrontendOnly,
     [switch]$SkipInstaller,
-    [switch]$ReuseBackend
+    [switch]$ReuseBackend,
+    [string]$GatewayWheelPath = ""
 )
 
 $ErrorActionPreference = "Stop"
