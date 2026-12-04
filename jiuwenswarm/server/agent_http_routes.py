@@ -289,6 +289,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     from jiuwenswarm.server.runtime.session.contract_review_commands import (
         ContractReviewCommand,
         ContractReviewCommandStore,
+        NativeSupplementRequest,
         native_intake_binding,
         native_report_entity_id,
         native_roster_entity_id,
@@ -354,13 +355,13 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                 ))
 
         checks = {}
-        report_cards = []
+        confirmation_cards = []
         for card in cards:
             refs = card.get("payload")
             if not isinstance(refs, dict):
                 raise ValueError("Invalid contract review card")
-            if refs.get("type") == "report":
-                report_cards.append(card)
+            if refs.get("type") in ("report", "supplement-request"):
+                confirmation_cards.append(card)
                 continue
             message_id, intake_id, plan_id, rev = (refs.get(key) for key in ("messageId", "intakeId", "planId", "rev"))
             if (not all(isinstance(ref, str) and ref.strip() for ref in (message_id, intake_id, plan_id))
@@ -385,26 +386,36 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
             path, host_id=host_id, actor_id=actor, session_id=session_id,
         ) if checks else {}
         confirmation_messages = set()
-        # All plan references are known, even if a report's sequence precedes its plan card.
-        for card in report_cards:
+        # Resolve all plan references before accepting any cards from a confirmed run.
+        for card in confirmation_cards:
             refs = card["payload"]
             message_id, plan_id, run_id, plan_rev = (refs.get(key) for key in ("messageId", "planId", "runId", "planRev"))
-            ref = _parse_report_ref(refs)
-            if (ref is None or not all(native_roster_text(value) for value in (message_id, plan_id, run_id))
+            if (not all(native_roster_text(value) for value in (message_id, plan_id, run_id))
                     or message_id not in checks or checks[message_id][1] != plan_id
                     or imported.get(message_id) != run_id
                     or type(plan_rev) is not int or not checks[message_id][2] <= plan_rev <= _NATIVE_REVIEW_MAX_REV):
                 continue
-            revision, digest = ref
-            entity_id = native_report_entity_id(run_id, revision)
+            if refs["type"] == "report":
+                ref = _parse_report_ref(refs)
+                if ref is None:
+                    continue
+                revision, digest = ref
+                entity_id = native_report_entity_id(run_id, revision)
+                payload = {
+                    "type": "report", "messageId": message_id, "planId": plan_id, "planRev": plan_rev,
+                    "runId": run_id, "revision": revision, "digest": digest,
+                }
+            else:
+                supplement = NativeSupplementRequest.parse(refs)
+                if supplement is None or card.get("version") != 1:
+                    continue
+                entity_id = supplement.entity_id(run_id)
+                payload = supplement.card_payload(message_id, plan_id, plan_rev, run_id)
             if card.get("entity_id") != entity_id:
                 continue
-            public["cards"].append(public_entity(card, "card", entity_id, {
-                "type": "report", "messageId": checks[message_id][0].message_id, "planId": plan_id,
-                "planRev": plan_rev, "runId": run_id, "revision": revision, "digest": digest,
-            }))
+            public["cards"].append(public_entity(card, "card", entity_id, payload))
             confirmation_messages.add(message_id)
-        if report_cards:
+        if confirmation_cards:
             public["cards"].sort(key=lambda card: card["sequence"])
 
         for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
@@ -446,6 +457,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
 
             by_message = {}
             report_proofs = set()
+            supplement_proofs = {}
             for message_id, (command, plan_id, rev) in checks.items():
                 if message_id not in imported:
                     status = await _verify_native_review_plan(command, plan_id, rev)
@@ -477,6 +489,9 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     (message_id, plan_id, proof.plan_rev, proof.run_id, revision, digest)
                     for revision, digest in proof.reports.items()
                 )
+                for supplement in proof.supplement_requests:
+                    key = (message_id, supplement.entity_id(proof.run_id))
+                    supplement_proofs[key] = supplement.card_payload(message_id, plan_id, proof.plan_rev, proof.run_id)
 
             visible_cards = []
             for card in public["cards"]:
@@ -485,6 +500,11 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     payload["messageId"], payload["planId"], payload["planRev"], payload["runId"],
                     payload["revision"], payload["digest"],
                 ) not in report_proofs:
+                    continue
+                # Keep historical cards on disk; only show an exact, currently actionable match.
+                if payload.get("type") == "supplement-request" and payload != supplement_proofs.get(
+                    (payload["messageId"], card["entity_id"]),
+                ):
                     continue
                 visible_cards.append(card)
             public["cards"] = visible_cards
