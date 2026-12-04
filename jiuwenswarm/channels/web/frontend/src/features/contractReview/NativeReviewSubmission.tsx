@@ -246,6 +246,8 @@ export function NativeReviewSubmission({
     if (actualSessionId && messageId) onAccepted(actualSessionId, messageId, instruction);
   }
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   return (
     <div className="relative shrink-0" data-testid="contract-review-composer">
       <Button
@@ -271,15 +273,25 @@ export function NativeReviewSubmission({
             {t('contractReview.submission.fileHint')}
           </p>
           <input
+            ref={fileInputRef}
             type="file"
             multiple
             accept=".pdf,application/pdf"
-            className="w-full text-xs text-text"
+            hidden
             aria-label={t('contractReview.submission.chooseFiles')}
             data-testid="contract-review-file-input"
             disabled={disabled || submitting}
             onChange={chooseFiles}
           />
+          <Button
+            size="sm"
+            className="w-full"
+            data-testid="contract-review-pick-files"
+            disabled={disabled || submitting}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {t('contractReview.submission.chooseFiles')}
+          </Button>
           {files.map((file, index) => (
             <label key={index} className="flex items-center justify-between gap-2 text-xs text-text">
               <span className="min-w-0 truncate" title={file.name}>{file.name}</span>
