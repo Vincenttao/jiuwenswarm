@@ -1627,7 +1627,7 @@ async def _runtime_contract_review_opinion_conflicts(
     if not _trusted_contract_review_source(request, agent_request):
         return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
 
-    decision = None
+    decision: tuple[str, str, int, int, str, str, str] | None = None
     if request.method == "POST":
         raw = await request.body()
         if len(raw) > _NATIVE_REVIEW_CONFLICT_MAX_BODY_BYTES:
