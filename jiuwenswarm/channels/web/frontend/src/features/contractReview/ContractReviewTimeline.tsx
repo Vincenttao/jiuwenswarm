@@ -840,6 +840,14 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         canReply={view.canReply}
         canShowReceipt={view.canShowSupplementReceipt}
       />
+      {view.decisions.map(({ card, outcome }) => (
+        <ContractReviewSupplementDecision
+          key={card.key}
+          card={card}
+          outcome={outcome}
+          decide={view.decideSupplement}
+        />
+      ))}
     </section>
   );
 }
