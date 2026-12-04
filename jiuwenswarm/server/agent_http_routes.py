@@ -806,8 +806,10 @@ _NATIVE_REVIEW_EXECUTION_PARAMS = {
     "attempts": {"runId", "memberId"},
     "steps": {"runId", "memberId", "attempt"},
     "step": {"runId", "memberId", "attempt", "seq"},
+    "evidence": {"runId", "memberId", "attempt", "seq", "ref"},
 }
 _NATIVE_REVIEW_MAX_CURSOR = (1 << 53) - 1
+_NATIVE_REVIEW_MAX_JAVA_INT = 2_147_483_647
 _NATIVE_REVIEW_GRAPH_NODE_FIELDS = {
     "id": str, "kind": str, "label": str, "bodyVersion": str, "specialty": str, "expert": str,
     "activeAttempt": int, "state": str, "status": str, "updatedAt": str, "reason": str,
@@ -822,8 +824,11 @@ _NATIVE_REVIEW_TRACE_EVENT_FIELDS = {
 }
 
 
-def _native_review_execution_scope(request: Request, kind: str) -> tuple[str, str | None, int | None, str]:
+def _native_review_execution_scope(
+    request: Request, kind: str,
+) -> tuple[str, str | None, int | None, str, tuple[str, int, int] | None]:
     import re
+    from urllib.parse import quote
 
     pairs = request.query_params.multi_items()
     params = dict(pairs)
@@ -848,17 +853,31 @@ def _native_review_execution_scope(request: Request, kind: str) -> tuple[str, st
             raise ValueError("Invalid execution identifier")
     path = f"/runs/{run_id}"
     if member_id is None:
-        return run_id, None, None, path + "/graph"
+        return run_id, None, None, path + "/graph", None
     path += f"/members/{member_id}/attempts"
     if kind == "attempts":
-        return run_id, member_id, None, path
-    attempt = number("attempt", 1, 2_147_483_647)
+        return run_id, member_id, None, path, None
+    attempt = number("attempt", 1, _NATIVE_REVIEW_MAX_JAVA_INT)
     path += f"/{attempt}/steps"
     if kind == "steps":
         after = number("after", 0, _NATIVE_REVIEW_MAX_CURSOR) if "after" in params else 0
-        return run_id, member_id, None, f"{path}?after={after}"
+        return run_id, member_id, None, f"{path}?after={after}", None
     seq = number("seq", 1, _NATIVE_REVIEW_MAX_CURSOR)
-    return run_id, member_id, seq, f"{path}/{seq}"
+    path += f"/{seq}"
+    evidence_ref = None
+    if kind == "evidence":
+        ref = params["ref"]
+        match = re.fullmatch(r"([A-Za-z0-9_-][A-Za-z0-9._-]{0,127})@[Vv]?([1-9][0-9]{0,9}):[pP]?([1-9][0-9]{0,9})", ref)
+        if match is None:
+            raise ValueError("Invalid execution evidence reference")
+        material_id, raw_version, raw_page = match.groups()
+        version, page = int(raw_version), int(raw_page)
+        if max(version, page) > _NATIVE_REVIEW_MAX_JAVA_INT:
+            raise ValueError("Execution evidence reference out of range")
+        evidence_ref = (material_id, version, page)
+        # Java checks this exact reference and reads the page in one step-scoped snapshot.
+        path += f"/evidence?ref={quote(ref, safe='')}"
+    return run_id, member_id, seq, path, evidence_ref
 
 
 def _native_review_execution_body(result: Any) -> dict[str, Any] | int:
@@ -966,6 +985,15 @@ def _public_native_review_trace(kind: str, body: dict[str, Any], seq: int | None
     return public
 
 
+def _public_native_review_evidence(body: dict[str, Any], ref: tuple[str, int, int]) -> dict[str, Any]:
+    material_id, version, page = (body.get(key) for key in ("materialId", "version", "page"))
+    text = body.get("text")
+    if (type(version) is not int or type(page) is not int or not isinstance(text, str)
+            or (material_id, version, page) != ref):
+        raise ValueError("Execution evidence does not match the requested page")
+    return {"materialId": material_id, "version": version, "page": page, "text": text}
+
+
 async def _runtime_contract_review_execution(
     request: Request, agent_request: AgentRequest, message_id: str, kind: str,
 ) -> JSONResponse:
@@ -986,7 +1014,7 @@ async def _runtime_contract_review_execution(
     if kind not in _NATIVE_REVIEW_EXECUTION_PARAMS:
         return fail(404)
     try:
-        run_id, member_id, seq, path = _native_review_execution_scope(request, kind)
+        run_id, member_id, seq, path, evidence_ref = _native_review_execution_scope(request, kind)
     except ValueError:
         return fail(400)
 
@@ -1016,6 +1044,8 @@ async def _runtime_contract_review_execution(
                 return fail(result)
             if kind == "graph":
                 view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
+            elif evidence_ref is not None:
+                view = _public_native_review_evidence(result, evidence_ref)
             else:
                 view = _public_native_review_trace(kind, result, seq)
             await recheck_native_source(command)
