@@ -91,7 +91,7 @@ function readConflicts(value: unknown, scope: ResolutionScope): ConflictsView | 
   if (!positiveInt32(currentRevision)) return undefined;
   const accepted = readOpinion(view.accepted);
   // The accepted opinion must be this member's artifact at the revision the owner is reviewing.
-  if (!accepted || accepted.member !== scope.memberId || accepted.expert === undefined ||
+  if (!accepted || accepted.member !== scope.memberId ||
       accepted.attempt !== scope.attempt || accepted.revision !== currentRevision) return undefined;
   if (!Array.isArray(view.conflicts)) return undefined;
   const conflicts: ConflictOpinion[] = [];
