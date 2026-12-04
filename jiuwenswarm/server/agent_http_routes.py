@@ -1321,6 +1321,139 @@ async def _runtime_contract_review_execution(
         return fail(503)
 
 
+_NATIVE_REVIEW_RETRY_FIELDS = frozenset({"runId", "memberId", "attempt", "reason"})
+# Only these Java conflict codes may reach the caller. Raw provider errors are never copied.
+_NATIVE_REVIEW_RETRY_CONFLICT_CODES = frozenset({
+    "RETRY_CONFLICT", "ATTEMPT_STALE", "MEMBER_NOT_RETRYABLE", "ADMISSION_UNCERTAIN", "RUN_FROZEN",
+})
+_NATIVE_REVIEW_RETRY_REVOKED_CODES = frozenset({"EXPERT_GRANT_REVOKED"})
+_NATIVE_REVIEW_RETRY_MAX_BODY_BYTES = 64 * 1024
+_NATIVE_REVIEW_RETRY_MAX_REASON = 4096
+_NATIVE_REVIEW_RETRY_ROUTE_ID = r"[A-Za-z0-9_-]{1,128}"
+
+
+def _native_review_retry_request_key(
+    command: Any, project: str, run_id: str, member_id: str, prior_attempt: int, reason: str,
+) -> str:
+    """Derive the stable idempotency key Java compares for one exact retry request.
+
+    The same UI action reconnects to the same key, so the host neither persists a
+    client key nor forwards the client identity.
+    """
+    import hashlib
+
+    identity = json.dumps([
+        command.host_id, command.actor_id, command.session_id, command.message_id,
+        project, run_id, member_id, prior_attempt, reason,
+    ], separators=(",", ":"))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+async def _runtime_contract_review_retry(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    """Forward one idempotent member retry through the original command's scope."""
+    import re
+    import sqlite3
+    from urllib.parse import urlencode
+
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import _text, recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_intake_binding
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+
+    raw = await request.body()
+    try:
+        body = json.loads(
+            raw, object_pairs_hook=_confirmation_json_object,
+        ) if len(raw) <= _NATIVE_REVIEW_RETRY_MAX_BODY_BYTES else None
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict) or body.keys() != _NATIVE_REVIEW_RETRY_FIELDS:
+        return respond({"code": "INVALID_REQUEST"}, 400)
+    run_id, member_id, prior_attempt, reason = (body[key] for key in ("runId", "memberId", "attempt", "reason"))
+    if (not isinstance(run_id, str) or re.fullmatch(_NATIVE_REVIEW_RETRY_ROUTE_ID, run_id) is None
+            or not isinstance(member_id, str) or re.fullmatch(_NATIVE_REVIEW_RETRY_ROUTE_ID, member_id) is None
+            or type(prior_attempt) is not int or not 1 <= prior_attempt < _NATIVE_REVIEW_MAX_JAVA_INT
+            or not _text(reason, _NATIVE_REVIEW_RETRY_MAX_REASON)):
+        return respond({"code": "INVALID_REQUEST"}, 400)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    binding = native_intake_binding(command)
+    if binding is None:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    project, plan_id = binding[0], binding[2]
+    request_key = _native_review_retry_request_key(command, project, run_id, member_id, prior_attempt, reason)
+
+    try:
+        with bind_control_tenant(agent_request):
+            # The current signed GET proves project access and the exact confirmed run/member.
+            plan = _native_review_execution_body(await _request_native_review_plan(command, plan_id))
+            if isinstance(plan, int):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404) if plan == 404 else respond(
+                    _NATIVE_REVIEW_UNAVAILABLE, 503)
+            proof = _parse_confirmation(plan, command, binding)
+            if proof is None or proof.run_id != run_id:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if member_id not in {row["memberId"] for row in proof.members}:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+            source = urlencode({
+                "hostInstance": command.host_id, "sessionId": command.session_id,
+                "messageId": command.message_id,
+            })
+            # The source may have been archived or rebound while Java checked the plan.
+            await recheck_native_source(command)
+            result = await _request_native_review_api(
+                command, f"/runs/{run_id}/members/{member_id}/retry/native?{source}",
+                post_body={"attempt": prior_attempt, "requestKey": request_key, "reason": reason},
+            )
+            status = result if isinstance(result, int) else result.status_code
+            if status in (403, 409):
+                try:
+                    refusal = result.json()
+                except (ValueError, RecursionError):
+                    refusal = None
+                code = refusal.get("code") if isinstance(refusal, dict) else None
+                if status == 403:
+                    if code in _NATIVE_REVIEW_RETRY_REVOKED_CODES:
+                        return respond({"code": code}, 403)
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                if code not in _NATIVE_REVIEW_RETRY_CONFLICT_CODES:
+                    code = "RETRY_CONFLICT"
+                return respond({"code": code}, 409)
+            receipt = _native_review_execution_body(result)
+            if receipt == 404:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if receipt == 400:
+                return respond({"code": "INVALID_REQUEST"}, 400)
+            if not isinstance(receipt, dict):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            attempt = receipt.get("attempt")
+            # An exact replay of this request reports the one new attempt, never another one.
+            if (receipt.get("project") != project or receipt.get("memberId") != member_id
+                    or ("runId" in receipt and receipt["runId"] != run_id)
+                    or type(attempt) is not int or attempt != prior_attempt + 1):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            await recheck_native_source(command)
+        return respond({
+            "messageId": command.message_id, "runId": run_id, "memberId": member_id,
+            "priorAttempt": prior_attempt, "attempt": attempt,
+        })
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, sqlite3.Error, ValueError, RecursionError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+
 # PlanPatchEndpoint accepts at most 64 KiB and a positive Java int revision.
 _NATIVE_REVIEW_EDIT_MAX_BYTES = 64 * 1024
 _NATIVE_REVIEW_MAX_REV = 2_147_483_647
