@@ -60,7 +60,7 @@ export function readFinding(value: unknown) {
   return { item, result, comment, basis: { materialId, version, page, quote } };
 }
 
-function readOpinion(value: unknown) {
+export function readOpinion(value: unknown) {
   const entry = record(value);
   if (!entry || redacted(entry)) return undefined;
   const { member, expert, attempt, revision } = entry;
