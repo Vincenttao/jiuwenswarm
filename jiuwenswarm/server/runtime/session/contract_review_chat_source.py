@@ -61,7 +61,7 @@ def _pdf_name(value: Any) -> bool:
     )
 
 
-def _attachments(value: Any) -> list[dict[str, str]]:
+def _attachments(value: Any, *, require_contract: bool = True) -> list[dict[str, str]]:
     if not isinstance(value, list) or not 1 <= len(value) <= _MAX_FILES:
         raise ValueError("Invalid contract review attachments")
     files = []
