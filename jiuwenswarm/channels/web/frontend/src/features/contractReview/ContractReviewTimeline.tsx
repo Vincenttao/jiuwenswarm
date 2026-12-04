@@ -218,7 +218,8 @@ function readReadyPlan(value: unknown, card: PlanRef, minRev: number): CardState
 }
 
 const accessCodes = new Set([
-  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'UNAUTHORIZED', 'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED',
+  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'UNAUTHORIZED', 'AUTH_REQUIRED',
+  'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED',
 ]);
 
 function isAccessError(code: unknown): boolean {
@@ -227,11 +228,13 @@ function isAccessError(code: unknown): boolean {
 
 function isUnavailable(value: unknown): boolean {
   const result = record(value);
+  const status = result?.status;
   return (
     isAccessError(result?.code) ||
     isAccessError(record(result?.error)?.code) ||
-    result?.status === 'tombstoned' ||
-    result?.status === 'permission_denied'
+    isAccessError(record(result?.payload)?.code) ||
+    status === 401 || status === 403 || status === 404 || status === 410 ||
+    status === 'tombstoned' || status === 'permission_denied'
   );
 }
 
