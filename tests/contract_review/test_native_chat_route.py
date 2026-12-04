@@ -432,3 +432,104 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("核对付款", recorded.message["content"])
                 stream = await open_native_upload(recorded, digest)
                 self.assertEqual(pdf, b"".join([part async for part in stream]))
+
+    async def test_native_execution_graph_and_trace_are_bound_to_the_original_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            command = store.submit("desktop", "alice", "original", "first", "intake",
+                                   {"content": "核对付款", "files": []}, {"project": "bridge"})
+            claimed = store.claim(now=10, lease_seconds=5)
+            initial = {"planId": "p1", "intakeId": "i1", "rev": 1, "digest": "a" * 64}
+            self.assertTrue(store.complete(command.message_id, claimed.lease_token, initial, now=11))
+            roster = [{"memberId": "legal-1", "specialty": "legal", "expert": "legal"}]
+            plan = dict(initial, project="bridge", rev=2, runId="run-1", confirmation={
+                "runId": "run-1", "hostInstance": "desktop", "sessionId": "original",
+                "messageId": command.message_id, "members": roster,
+            })
+            graph = {
+                "planId": "p1", "rev": 2, "bodyVersion": "V1",
+                "nodes": [{"id": "C1", "kind": "contract", "label": "合同", "bodyVersion": "V1"},
+                          {"id": "legal-1", "kind": "member", "label": "法务专家", "specialty": "legal",
+                           "expert": "legal", "activeAttempt": 2, "state": "IN_REVIEW"},
+                          {"id": "run-1:report", "kind": "report", "label": "报告",
+                           "outstandingMemberIds": ["legal-1"]}],
+                "edges": [{"from": "C1", "to": "legal-1"}, {"from": "legal-1", "to": "run-1:report"}],
+            }
+            attempts = {"activeAttempt": 2, "attempts": [{"attempt": 1, "syncState": "COMPLETE"},
+                                                        {"attempt": 2, "syncState": "SYNCING"}]}
+            step = {"seq": 2, "stepId": "read", "kind": "tool", "phase": "end", "toolName": "read_material",
+                    "inputRefs": ["C1@V1:1"], "safeError": "public summary"}
+            revoked = False
+            calls = []
+
+            def upstream(request):
+                self.assertEqual("GET", request.method)
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                path = request.url.path
+                calls.append(path)
+                if not path.startswith("/v1/projects/bridge/runs/"):
+                    self.assertEqual("/v1/projects/bridge/plans/p1", path)
+                    return httpx.Response(200, json=plan)
+                tail = path.removeprefix("/v1/projects/bridge/runs/run-1/")
+                if tail == "graph":
+                    return httpx.Response(200, json=dict(graph, secret="private raw field"))
+                if tail == "members/legal-1/attempts":
+                    return httpx.Response(200, json=attempts)
+                if tail == "members/legal-1/attempts/1/steps":
+                    self.assertEqual("1", request.url.params.get("after"))
+                    return httpx.Response(200, json={
+                        "sourceHighSeq": 3, "finalSeq": None, "contiguousSeq": 2, "syncState": "SYNCING",
+                        "lastSyncedAt": None, "events": [dict(step, secret="private output")],
+                        "nextCursor": 2, "hasMore": False,
+                    })
+                self.assertEqual("members/legal-1/attempts/1/steps/2", tail)
+                return httpx.Response(200, json=dict(step, redacted=True) if revoked else step)
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            route = f"/api/v1/contract-review/commands/{command.message_id}/execution"
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "gateway-test-token"}
+            metadata = {"user_id": "alice", "project_id": "bridge"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "gateway-test-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", return_value=metadata), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        copied = await client.get(route + "/graph", params={"runId": "run-1"},
+                                                  headers={**headers, "x-session-id": "copied"})
+                        self.assertEqual(404, copied.status_code)
+                        self.assertEqual([], calls)
+                        wrong = await client.get(route + "/graph", params={"runId": "run-2"}, headers=headers)
+                        self.assertEqual(404, wrong.status_code)
+                        bad_member = await client.get(route + "/attempts",
+                                                      params={"runId": "run-1", "memberId": "other-member"}, headers=headers)
+                        self.assertEqual(404, bad_member.status_code)
+                        self.assertTrue(all("/plans/" in path for path in calls))
+                        graph_response = await client.get(route + "/graph", params={"runId": "run-1"}, headers=headers)
+                        self.assertEqual(200, graph_response.status_code, graph_response.text)
+                        self.assertEqual("no-store", graph_response.headers["cache-control"])
+                        self.assertEqual({"messageId": command.message_id, "runId": "run-1", "view": graph},
+                                         graph_response.json()["data"])
+                        member = {"runId": "run-1", "memberId": "legal-1"}
+                        response = await client.get(route + "/attempts", params=member, headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual(attempts, response.json()["data"]["view"])
+                        response = await client.get(route + "/steps", params=dict(member, attempt=1, after=1),
+                                                    headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual([step], response.json()["data"]["view"]["events"])
+                        response = await client.get(route + "/step", params=dict(member, attempt=1, seq=2),
+                                                    headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual(step, response.json()["data"]["view"])
+                        revoked = True
+                        response = await client.get(route + "/step", params=dict(member, attempt=1, seq=2),
+                                                    headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual({"seq": 2, "kind": "tool", "redacted": True}, response.json()["data"]["view"])
