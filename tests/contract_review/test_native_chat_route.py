@@ -456,8 +456,10 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                            "outstandingMemberIds": ["legal-1"]}],
                 "edges": [{"from": "C1", "to": "legal-1"}, {"from": "legal-1", "to": "run-1:report"}],
             }
-            attempts = {"activeAttempt": 2, "attempts": [{"attempt": 1, "syncState": "COMPLETE"},
-                                                        {"attempt": 2, "syncState": "SYNCING"}]}
+            attempts = {"activeAttempt": 2, "attempts": [
+                {"attempt": 1, "syncState": "COMPLETE", "startedAt": "2026-12-04T00:00:00Z"},
+                {"attempt": 2, "syncState": "SYNCING"},
+            ]}
             step = {"seq": 2, "stepId": "read", "kind": "tool", "phase": "end", "toolName": "read_material",
                     "inputRefs": ["C1@V1:1"], "safeError": "public summary"}
             revoked = False
@@ -484,6 +486,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         "nextCursor": 2, "hasMore": False,
                     })
                 self.assertEqual("members/legal-1/attempts/1/steps/2", tail)
+                if revoked == "unavailable-body":
+                    return httpx.Response(200, json={"seq": 2, "redacted": True})
                 return httpx.Response(200, json=dict(step, redacted=True) if revoked else step)
 
             with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
@@ -533,3 +537,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                     headers=headers)
                         self.assertEqual(200, response.status_code, response.text)
                         self.assertEqual({"seq": 2, "kind": "tool", "redacted": True}, response.json()["data"]["view"])
+                        revoked = "unavailable-body"
+                        response = await client.get(route + "/step", params=dict(member, attempt=1, seq=2),
+                                                    headers=headers)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual({"seq": 2, "redacted": True}, response.json()["data"]["view"])
