@@ -10,6 +10,13 @@
     "open": "View review plan",
     "revision": "Revision {{rev}}",
     "reportPublished": "Report published",
+    "report": {
+      "open": "View report details",
+      "close": "Close report details",
+      "loading": "Loading report details…",
+      "unavailable": "The report is currently unavailable",
+      "requiresReview": "Under review"
+    },
     "instruction": "Original instruction",
     "specialists": "Review specialists",
     "roster": {
