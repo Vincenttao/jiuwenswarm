@@ -418,6 +418,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                 "basis": {"materialId": "C1", "version": "V1",
                                                           "page": 1, "quote": "付款依据"}}]}}
             mutations = []
+            receipt_mode = "complete"
 
             def review_api(request):
                 self.assertTrue(request.headers["authorization"].startswith("Bearer "))
@@ -434,8 +435,13 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 payload = json.loads(request.content)
                 mutations.append(payload)
                 if payload == decision:
-                    return httpx.Response(200, json=dict(proof, expectedRevision=2, digest=digest,
-                                                          decision="adopt", revision=3, secret="private"))
+                    receipt = dict(proof, expectedRevision=2, digest=digest, decision="adopt",
+                                   revision=3, secret="private")
+                    if receipt_mode == "missing-run":
+                        receipt.pop("runId")
+                    elif receipt_mode == "wrong-revision":
+                        receipt["revision"] = 2
+                    return httpx.Response(200, json=receipt)
                 return httpx.Response(409, json={"code": "REVISION_STALE", "detail": "private stale detail"})
 
             with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
@@ -473,6 +479,9 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(3, accepted.json()["data"]["revision"])
                         self.assertEqual("no-store", accepted.headers["cache-control"])
                         self.assertNotIn("private", accepted.text)
+                        for receipt_mode in ("missing-run", "wrong-revision"):
+                            incomplete = await client.post(path, headers=headers, json=dict(proof, **decision))
+                            self.assertEqual(503, incomplete.status_code, incomplete.text)
                         stale = await client.post(path, headers=headers,
                             json=dict(proof, **{**decision, "expectedRevision": 1}))
                         self.assertEqual(409, stale.status_code)
