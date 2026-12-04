@@ -88,9 +88,11 @@ async def admit_native_chat(
     if request.req_method not in (ReqMethod.CHAT_SEND, ReqMethod.CHAT_SEND.value):
         return None
     params = request.params
-    review = params.get("contract_review") if isinstance(params, Mapping) else None
-    if not isinstance(review, Mapping):
+    if not isinstance(params, Mapping) or "contract_review" not in params:
         return None
+    review = params["contract_review"]
+    if not isinstance(review, Mapping):
+        raise ValueError("Invalid contract review submission")
 
     actor, session_id = request.user_id, request.session_id
     tenant_user = TenantContext.current_user_id()
