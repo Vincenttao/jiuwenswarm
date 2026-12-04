@@ -132,6 +132,43 @@ async def admit_native_chat(
         raise OSError("Unable to record contract review submission") from None
 
 
+async def authorize_native_intake(command: ContractReviewCommand, signing_key: bytes) -> str:
+    """Read the current source identity before minting a short-lived API token."""
+    from jiuwenswarm.server.runtime.session import session_metadata
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
+
+    session_id, actor = command.session_id, command.actor_id
+    project = command.target.get("project")
+    if not _session(session_id) or not _text(actor, 256) or not _text(project, 256):
+        raise SourceForbidden("Invalid contract review source")
+
+    def read_metadata():
+        sessions = utils.get_agent_sessions_dir()
+        session = sessions / session_id
+        if any(path.is_symlink() for path in (sessions, session, session / "metadata.json")):
+            raise SourceForbidden("Invalid contract review source path")
+        return session_metadata.get_session_metadata(session_id)
+
+    metadata = await asyncio.to_thread(read_metadata)
+    if not isinstance(metadata, Mapping) or (
+        metadata.get("user_id") != actor or metadata.get("project_id") != project
+        or metadata.get("session_id", session_id) != session_id
+        or metadata.get("archived") or metadata.get("is_archived")
+        or metadata.get("archived_at") or metadata.get("status") == "archived"
+        or metadata.get("execution_blocked") or metadata.get("metadata_corrupted")
+    ):
+        raise SourceForbidden("Contract review source unavailable")
+
+    def encode(data: bytes) -> bytes:
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    now = int(time.time())
+    claims = {"iss": "workswarm-contract-review", "aud": "contract-review", "sub": actor,
+              "iat": now, "exp": now + 300, "project": project}
+    signed = encode(b'{"alg":"HS256","typ":"JWT"}') + b"." + encode(json.dumps(claims).encode())
+    return (signed + b"." + encode(hmac.digest(signing_key, signed, "sha256"))).decode("ascii")
+
+
 async def open_native_upload(command: ContractReviewCommand, file_ref: str) -> AsyncIterator[bytes]:
     """Resolve an opaque ref from the durable message, never from a caller path."""
     session_id = command.session_id
