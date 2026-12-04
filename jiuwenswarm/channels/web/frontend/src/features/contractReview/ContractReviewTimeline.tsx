@@ -423,6 +423,7 @@ interface TimelineView {
   progress: { messageId: string; state: ReceiptProgress }[];
   remove: (messageId: string) => void;
   canReply: (card: SupplementCard) => boolean;
+  canShowSupplementReceipt: (card: SupplementCard) => boolean;
   requestSupplement: SupplementRequest;
 }
 
