@@ -187,6 +187,41 @@ def build_http_app(app_services: AppServices) -> FastAPI:
     async def chat_completions(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_SEND)
 
+    @app.post(f"{API_PREFIX}/contract-review/uploads")
+    async def contract_review_upload(request: Request) -> JSONResponse:
+        import os
+
+        from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+        from jiuwenswarm.server.runtime.session.contract_review_chat_source import with_native_source_lock
+        from jiuwenswarm.server.runtime.session.contract_review_upload import UploadChunk, UploadConflict, stage_chunk
+
+        agent_request = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        ).request
+        if not _trusted_contract_review_source(request, agent_request):
+            return _native_review_response(agent_request, _NATIVE_REVIEW_FORBIDDEN, 403)
+        if not os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip():
+            return _native_review_response(agent_request, {"code": "CONTRACT_REVIEW_DISABLED"}, 503)
+
+        try:
+            chunk = UploadChunk.from_json(await request.body())
+            actor = agent_request.user_id
+            with bind_control_tenant(agent_request):
+                ack = await with_native_source_lock(
+                    actor, agent_request.session_id,
+                    lambda session, project: stage_chunk(session, actor, project, chunk),
+                )
+        except (PermissionError, FileNotFoundError):
+            return _native_review_response(agent_request, {"code": "NOT_FOUND"}, 404)
+        except UploadConflict:
+            return _native_review_response(agent_request, {"code": "UPLOAD_CONFLICT"}, 409)
+        except (ValueError, RecursionError):
+            return _native_review_response(agent_request, {"code": "INVALID_REQUEST"}, 400)
+        except OSError:
+            return _native_review_response(agent_request, _NATIVE_REVIEW_UNAVAILABLE, 503)
+        return _native_review_response(agent_request, ack)
+
     @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}")
     async def contract_review_command(request: Request, message_id: str) -> JSONResponse:
         ctx = _context_from_runtime(
