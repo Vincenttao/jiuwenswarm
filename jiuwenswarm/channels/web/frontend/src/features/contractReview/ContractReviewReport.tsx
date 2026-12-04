@@ -48,7 +48,7 @@ function positiveInt32(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0x7fffffff;
 }
 
-function readFinding(value: unknown) {
+export function readFinding(value: unknown) {
   const finding = record(value);
   if (!finding || redacted(finding)) return undefined;
   const { item, result, comment } = finding;
