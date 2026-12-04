@@ -136,8 +136,8 @@ test('an authoritative revision conflict removes the stale confirm action and re
   } finally { await view.close(); }
 });
 
-async function waitForNativeReview(condition) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+async function waitForNativeReview(condition, attempts = 100) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (condition()) return;
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
   }
@@ -338,9 +338,11 @@ test('the native member area opens the correct expert when two batches use the s
       payload: { ...payload, state: 'PENDING_DISPATCH' },
     })),
   };
+  let ready = false;
   const view = await mount(async (method, params) => {
     assert.equal(method, 'contract_review.snapshot');
-    return params.session_id === 'original' ? recovered : empty;
+    if (params.session_id !== 'original') return empty;
+    return ready ? recovered : snapshot;
   }, true);
   try {
     await view.render('original');
@@ -348,6 +350,9 @@ test('the native member area opens the correct expert when two batches use the s
     assert.ok(memberArea);
     const row = (memberId) => memberArea.querySelector(`[data-testid="team-area-member-item"][data-variant="${memberId}"]`);
     assert.ok(row('review-coordinator'));
+    assert.equal(row('run-12:member-12'), null);
+    ready = true;
+    await waitForNativeReview(() => row('run-12:member-12'), 240);
     assert.ok(row('run-12:member-12'));
     assert.ok(row('run-23:member-23'));
     await act(async () => row('run-23:member-23').click());

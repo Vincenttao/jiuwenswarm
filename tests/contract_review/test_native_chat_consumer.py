@@ -112,11 +112,13 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
             store = ContractReviewCommandStore(path)
             plans = {}
             unauthorized = set()
-            for index, session in enumerate(("original", "original", "other"), start=1):
+            read_latest = set()
+            for index, session in enumerate(("original", "original", "other", "original"), start=1):
                 command = store.submit("desktop", "alice", session, f"key-{index}", "intake",
                                        {"content": "核对计量", "files": []}, {"project": "bridge"})
                 lease = store.claim(now=10, lease_seconds=5)
-                draft = {"planId": f"p{index}", "intakeId": f"i{index}", "rev": 1, "digest": "a" * 64}
+                draft = {"project": "bridge", "planId": f"p{index}", "intakeId": f"i{index}",
+                         "rev": 1, "digest": "a" * 64}
                 self.assertTrue(store.complete(command.message_id, lease.lease_token, draft, now=11))
                 confirmation = {
                     "hostInstance": "desktop", "sessionId": "forged" if index == 3 else session,
@@ -127,7 +129,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 }
                 plans[draft["planId"]] = dict(draft, rev=2, digest="b" * 64, runId=confirmation["runId"],
-                                               confirmation=confirmation)
+                                               confirmation=confirmation) if index != 4 else draft
             projected = ContractReviewProjectionStore(path)
 
             def upstream(request):
@@ -137,6 +139,8 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(("bridge", "plans"), (project, resource))
                 if plan_id in unauthorized:
                     return httpx.Response(403)
+                if not tail:
+                    read_latest.add(plan_id)
                 return httpx.Response(200, json={} if tail else plans[plan_id])
 
             original_client = httpx.AsyncClient
@@ -166,7 +170,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([], snapshot("original")["tasks"])
                 async with app.router.lifespan_context(app):
                     async with asyncio.timeout(4):
-                        while not snapshot("original")["tasks"] or len(snapshot("original")["tasks"]) < 4:
+                        while len(snapshot("original")["tasks"]) < 4 or read_latest != set(plans):
                             await asyncio.sleep(0.02)
                     recovered = snapshot("original")
                     self.assertEqual(5, len(recovered["members"]))
