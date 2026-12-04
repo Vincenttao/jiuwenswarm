@@ -110,7 +110,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             file_ref = "d" * 64
             upload = {"fileRef": file_ref, "filename": f"review-{file_ref}.pdf", "role": "bill-of-quantities"}
             payload = {"query": "", "contract_review": {
-                "replyTo": card_id, "submissionKey": "supp-1", "usageDecision": "attachment", "files": [upload],
+                "replyTo": card_id, "submissionKey": "supp-1", "usageDecision": "pending", "files": [upload],
                 "memberId": "legal-1", "project": "other",
             }}
             headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
@@ -148,7 +148,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(first, claim.message_id)
                     self.assertEqual({"project": "bridge", "replyTo": card_id, "sourceMessageId": source.message_id,
                                       "planId": "p1", "planRev": 2, "runId": "run-1", **fields}, claim.target)
-                    self.assertEqual({"content": "", "usageDecision": "attachment", "files": [upload]},
+                    self.assertEqual({"content": "", "usageDecision": "pending", "files": [upload]},
                                      claim.message)
                     self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="supplement"))
                     self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="intake"))
@@ -157,7 +157,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     status_url = f"/api/v1/contract-review/commands/{first}"
                     queued = await client.get(status_url, headers=headers)
                     self.assertEqual({"messageId": first, "status": "pending"}, queued.json()["data"])
-                    committed = {"submissionId": "paid-1", "usageDecision": "attachment", "operationKey": "resume-1"}
+                    committed = {"submissionId": "paid-1", "usageDecision": "pending"}
                     self.assertTrue(store.complete(first, claim.lease_token, committed, now=13))
 
                     async def current_receipt(command, route, **_):
@@ -171,10 +171,20 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         ready = await client.get(status_url, headers=headers)
                         self.assertEqual(200, ready.status_code, ready.text)
                         self.assertEqual({"messageId": first, "status": "supplement_received",
-                                          "supplement": {"submissionId": "paid-1", "usageDecision": "attachment"}},
+                                          "supplement": {"submissionId": "paid-1", "usageDecision": "pending"}},
                                          ready.json()["data"])
                         self.assertNotIn("resume-1", ready.text)
                         self.assertNotIn("sensitive raw detail", ready.text)
+                    with patch("jiuwenswarm.server.agent_http_routes._request_native_review_api",
+                               return_value=httpx.Response(200, json={
+                                   "submissionId": "paid-1", "usageDecision": "revision",
+                                   "bodyVersion": "V2", "runFrozen": True,
+                               })):
+                        current = await client.get(status_url, headers=headers)
+                        self.assertEqual(200, current.status_code, current.text)
+                        self.assertEqual({"messageId": first, "status": "supplement_received",
+                                          "supplement": {"submissionId": "paid-1", "usageDecision": "revision"}},
+                                         current.json()["data"])
                     with patch("jiuwenswarm.server.agent_http_routes._request_native_review_api",
                                return_value=httpx.Response(403)):
                         denied = await client.get(status_url, headers=headers)
