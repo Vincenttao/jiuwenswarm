@@ -358,7 +358,10 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
                 size="sm"
                 disabled={sending}
                 data-testid="contract-review-reload-conflicts"
-                onClick={() => void load()}
+                onClick={() => {
+                  setHalted(false);
+                  void load();
+                }}
               >
                 {t(`${copy}.reload`)}
               </Button>
