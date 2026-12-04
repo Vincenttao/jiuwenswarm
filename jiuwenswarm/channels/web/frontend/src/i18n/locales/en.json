@@ -19,7 +19,28 @@
     "missingSpecialist": "A required specialist has not been selected. The plan cannot be confirmed.",
     "invalidPlan": "This review plan cannot be confirmed.",
     "conflict": "The review plan has changed. Reopen this conversation to see the latest plan.",
-    "error": "Could not complete the review request. Please try again."
+    "error": "Could not complete the review request. Please try again.",
+    "submission": {
+      "chooseFiles": "Choose review PDFs",
+      "fileHint": "Choose 1 to 8 PDFs (up to 32 MiB each) and enter your review instructions in the chat box.",
+      "fileRole": "Document role for {{name}}",
+      "chooseRole": "Choose a document role",
+      "roles": {
+        "contract": "Contract",
+        "bill-of-quantities": "Bill of quantities",
+        "drawing": "Drawing",
+        "schedule": "Schedule"
+      },
+      "send": "Submit for review",
+      "sending": "Submitting for review…",
+      "instructionRequired": "Enter your review instructions in the chat box first.",
+      "invalidFiles": "Choose 1 to 8 valid PDFs, each no larger than 32 MiB.",
+      "invalidRoles": "Assign a role to every PDF and mark exactly one PDF as the contract.",
+      "ordinaryAttachments": "Remove chat attachments and asset references, then choose the review PDFs here.",
+      "secureContextRequired": "This page cannot compute file checksums. Use HTTPS or the desktop app to submit a review.",
+      "uploadNotReady": "The files are not ready on the server. Submit again to upload them.",
+      "receiptUnknown": "Submission could not be confirmed. Retry with the same instructions, PDFs, and document roles."
+    }
   },
   "pluginReplacement": {
     "title": "Plugin already exists",
