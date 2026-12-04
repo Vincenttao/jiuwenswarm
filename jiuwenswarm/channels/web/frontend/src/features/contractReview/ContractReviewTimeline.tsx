@@ -402,6 +402,18 @@ function readPendingDecisions(value: unknown): ReviewPlan['pendingDecisions'] {
   return decisions;
 }
 
+function readVersionLabel(value: unknown): string | null {
+  if (nonBlank(value)) return value;
+  const versions = record(value);
+  if (!versions) return null;
+  const parts: string[] = [];
+  for (const [key, version] of Object.entries(versions)) {
+    if (nonBlank(version)) parts.push(`${key}=${version}`);
+    else if (typeof version === 'number' && Number.isFinite(version)) parts.push(`${key}=${version}`);
+  }
+  return parts.length ? parts.join(', ') : null;
+}
+
 function readPlan(plan: Record<string, unknown>, rev: number): ReviewPlan | null {
   if (!nonBlank(plan.instruction) || !Array.isArray(plan.members)) return null;
   const pendingDecisions = readPendingDecisions(plan.assessment);
