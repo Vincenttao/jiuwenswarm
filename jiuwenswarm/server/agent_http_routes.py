@@ -203,6 +203,14 @@ def build_http_app(app_services: AppServices) -> FastAPI:
         )
         return await _runtime_contract_review_confirm(request, ctx.request, message_id)
 
+    @app.get(f"{API_PREFIX}/contract-review/snapshot")
+    async def contract_review_snapshot(request: Request) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_snapshot(request, ctx.request)
+
     @app.post(f"{API_PREFIX}/chat/resume")
     async def chat_resume(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_RESUME)
@@ -216,6 +224,118 @@ def build_http_app(app_services: AppServices) -> FastAPI:
 
     _register_declared_routes(app, app_services)
     return app
+
+
+async def _runtime_contract_review_snapshot(request: Request, agent_request: AgentRequest) -> JSONResponse:
+    """Read the current source scope and authorize its entire public snapshot."""
+    import os
+    from stat import S_ISREG
+
+    from jiuwenswarm.common import utils
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import resolve_native_source_context
+    from jiuwenswarm.server.runtime.session.contract_review_commands import (
+        ContractReviewCommand,
+        ContractReviewCommandStore,
+    )
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
+    from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+    host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
+    if not host_id:
+        return respond({"code": "CONTRACT_REVIEW_DISABLED"}, 503)
+    actor, session_id = agent_request.user_id, agent_request.session_id
+    if not session_id:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+    def read_snapshot(project_id: str) -> tuple[dict[str, Any], list[tuple[ContractReviewCommand, str, int]]]:
+        public: dict[str, Any] = {"highSequence": 0, "members": [], "cards": [], "tasks": []}
+        path = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
+        sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        if any(candidate.is_symlink() for candidate in (path.parent, path, *sidecars)):
+            raise OSError("Invalid contract review database path")
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return public, []
+        if not S_ISREG(mode):
+            raise OSError("Invalid contract review database path")
+
+        snapshot = ContractReviewProjectionStore(path).read_review_snapshot(
+            host_id=host_id, session_id=session_id, project_id=project_id,
+        )
+        high_sequence = snapshot["highSequence"]
+        members, cards, tasks = snapshot["members"], snapshot["cards"], snapshot["tasks"]
+        if (type(high_sequence) is not int or high_sequence < 0
+                or not all(isinstance(bucket, list) for bucket in (members, cards, tasks))):
+            raise ValueError("Invalid contract review snapshot")
+        if not cards and (high_sequence or members or tasks):
+            # No plan revision is available to authorize this nonempty scope.
+            raise ValueError("Contract review snapshot has no plan references")
+        public["highSequence"] = high_sequence
+
+        def public_entity(item: dict[str, Any], kind: str, entity_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+            version, sequence = item.get("version"), item.get("sequence")
+            if (item.get("kind") != kind or item.get("entity_id") != entity_id
+                    or type(version) is not int or version < 1
+                    or type(sequence) is not int or not 1 <= sequence <= high_sequence):
+                raise ValueError("Invalid contract review snapshot entity")
+            return {"kind": kind, "entity_id": entity_id, "version": version, "sequence": sequence, "payload": payload}
+
+        coordinator = "review-coordinator"
+        for member in members:
+            if member.get("entity_id") == coordinator:
+                public["members"].append(public_entity(
+                    member, "member", coordinator, {"displayName": "Agent-Hub · 会审协调员"},
+                ))
+
+        checks = []
+        for card in cards:
+            refs = card.get("payload")
+            if not isinstance(refs, dict):
+                raise ValueError("Invalid contract review card")
+            message_id, intake_id, plan_id, rev = (refs.get(key) for key in ("messageId", "intakeId", "planId", "rev"))
+            if (not all(isinstance(ref, str) and ref.strip() for ref in (message_id, intake_id, plan_id))
+                    or type(rev) is not int or rev < 1):
+                raise ValueError("Invalid contract review card references")
+            command = ContractReviewCommandStore.read_scoped(
+                path, host_id=host_id, actor_id=actor, session_id=session_id, message_id=message_id,
+            )
+            if command is None or (isinstance(command.target, dict) and command.target.get("project") != project_id):
+                raise SourceForbidden("Contract review card is outside the current source")
+            plan = _native_review_receipt_plan(command.receipt)
+            if (not isinstance(command.target, dict) or command.branch != "intake"
+                    or plan != (plan_id, rev) or command.receipt.get("intakeId") != intake_id):
+                raise ValueError("Contract review card does not match the intake receipt")
+            checks.append((command, *plan))
+            public["cards"].append(public_entity(card, "card", f"{intake_id}:plan:{rev}", {
+                "messageId": command.message_id, "intakeId": intake_id, "planId": plan_id, "rev": rev,
+            }))
+        return public, checks
+
+    try:
+        with bind_control_tenant(agent_request):
+            project_id = await resolve_native_source_context(actor, session_id)
+            public, checks = await asyncio.to_thread(read_snapshot, project_id)
+            for command, plan_id, rev in checks:
+                status = await _verify_native_review_plan(command, plan_id, rev)
+                if status == 404:
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                if status != 200:
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            # A session can be archived or rebound while Java checks its plans.
+            await resolve_native_source_context(actor, session_id, expected_project=project_id)
+        return respond(public)
+    except SourceForbidden:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except Exception as exc:
+        logger.warning("Native contract review snapshot unavailable (%s)", type(exc).__name__)
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
 
 
 def _register_declared_routes(app: FastAPI, app_services: AppServices) -> None:
