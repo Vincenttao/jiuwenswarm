@@ -457,6 +457,8 @@ function readPlan(plan: Record<string, unknown>, rev: number): ReviewPlan | null
     rev,
     instruction: plan.instruction,
     digest: typeof plan.digest === 'string' ? plan.digest : null,
+    catalogVersion: readVersionLabel(plan.catalogVersion),
+    policyVersion: readVersionLabel(plan.policyVersion) ?? readVersionLabel(plan.policyVersions),
     members,
     additions,
     pendingDecisions,
