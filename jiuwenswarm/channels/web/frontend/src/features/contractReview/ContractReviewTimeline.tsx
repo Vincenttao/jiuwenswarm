@@ -172,7 +172,10 @@ function isConflict(code: unknown): boolean {
     code === 'CONFLICT' ||
     code === 'PLAN_CONFLICT' ||
     code === 'REVISION_CONFLICT' ||
-    code === 'SELECTION_STALE'
+    code === 'SELECTION_STALE' ||
+    code === 'EDIT_CONFLICT' ||
+    code === 'PLAN_CONFIRMED' ||
+    code === 'PLAN_INTAKE_MISMATCH'
   );
 }
 
