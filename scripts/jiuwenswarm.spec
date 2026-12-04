@@ -373,6 +373,8 @@ hiddenimports = collect_submodules("jiuwenswarm.server.worker") + lazy_runtime_s
     # service-error helper; neither is visible to PyInstaller's import graph.
     "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
     "jiuwenswarm.common.service_errors",
+    # Management adapters are selected through import_module() after startup.
+    "jiuwenswarm.extensions_v2.webui.adapter",
     "loguru",
     "dotenv",
     "webview",

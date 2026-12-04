@@ -72,6 +72,7 @@ def test_gateway_bundle_rejects_a_frozen_gateway_missing_a_native_route(monkeypa
 @pytest.mark.parametrize("missing", [
     "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
     "jiuwenswarm.common.service_errors",
+    "jiuwenswarm.extensions_v2.webui.adapter",
 ])
 def test_gateway_bundle_rejects_missing_dependencies_of_file_loaded_plugins(monkeypatch, missing):
     def import_frozen(name):
@@ -92,6 +93,7 @@ def test_gateway_freeze_collects_dependencies_of_file_loaded_plugins():
     spec = (Path(__file__).resolve().parents[2] / "scripts/jiuwenswarm.spec").read_text(encoding="utf-8-sig")
     assert '"jiuwenswarm.gateway.channel_manager.web.speech_handlers"' in spec
     assert '"jiuwenswarm.common.service_errors"' in spec
+    assert '"jiuwenswarm.extensions_v2.webui.adapter"' in spec
 
 
 @pytest.mark.parametrize("required", [False, True])

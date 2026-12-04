@@ -85,6 +85,7 @@ def verify_gateway_adapter_bundle() -> None:
         # static graph; a bundle missing either fails during Gateway assembly.
         "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
         "jiuwenswarm.common.service_errors",
+        "jiuwenswarm.extensions_v2.webui.adapter",
     ):
         import_module(module_name)
     verify_gateway_extensions()
