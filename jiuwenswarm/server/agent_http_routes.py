@@ -933,13 +933,19 @@ def _public_native_review_graph(
 def _public_native_review_step(body: dict[str, Any], requested_seq: int | None = None) -> dict[str, Any]:
     seq, kind = body.get("seq"), body.get("kind")
     if (type(seq) is not int or not 1 <= seq <= _NATIVE_REVIEW_MAX_CURSOR
-            or (requested_seq is not None and seq != requested_seq) or not isinstance(kind, str) or not kind.strip()):
+            or (requested_seq is not None and seq != requested_seq)):
         raise ValueError("Invalid execution step identity")
     redacted = body.get("redacted", False)
     if type(redacted) is not bool:
         raise ValueError("Invalid execution step redaction")
+    has_kind = isinstance(kind, str) and bool(kind.strip())
     if redacted:
-        return {"seq": seq, "kind": kind, "redacted": True}
+        public = {"seq": seq, "redacted": True}
+        if has_kind:
+            public["kind"] = kind
+        return public
+    if not has_kind:
+        raise ValueError("Invalid execution step identity")
     return _native_review_execution_fields(body, _NATIVE_REVIEW_TRACE_EVENT_FIELDS)
 
 
@@ -949,7 +955,7 @@ def _public_native_review_trace(kind: str, body: dict[str, Any], seq: int | None
     if kind == "attempts":
         public = _native_review_execution_fields(body, {"activeAttempt": int})
         public["attempts"] = [
-            _native_review_execution_fields(row, {"attempt": int, **_NATIVE_REVIEW_TRACE_SYNC_FIELDS})
+            _native_review_execution_fields(row, {"attempt": int, "startedAt": str, **_NATIVE_REVIEW_TRACE_SYNC_FIELDS})
             for row in _native_review_execution_rows(body, "attempts")
         ]
         return public
