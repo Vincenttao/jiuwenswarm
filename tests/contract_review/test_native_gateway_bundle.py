@@ -46,3 +46,21 @@ def test_gateway_bundle_rejects_a_frozen_gateway_missing_a_native_route(monkeypa
     monkeypatch.setattr(bundle, "import_module", lambda name: SimpleNamespace(dispatch_web_request=dispatch))
     with pytest.raises(RuntimeError, match=r"contract_review\.refresh"):
         bundle.verify_native_contract_review_gateway()
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_gateway_bundle_passes_the_probe_to_the_isolated_child_only(monkeypatch, tmp_path, required):
+    observed = {}
+    flag = "JIUWENSWARM_VERIFY_NATIVE_CONTRACT_REVIEW"
+
+    def run(args, *, env, **kwargs):
+        observed.update(env)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(bundle, "find_spec", lambda _: SimpleNamespace(submodule_search_locations=[str(tmp_path)]))
+    monkeypatch.setattr(bundle.subprocess, "run", run)
+    monkeypatch.setenv(flag, "parent-value")
+    assert bundle.run_isolated(tmp_path / "workswarm.exe", require_native_contract_review=required) == 0
+    assert (observed.get(flag) == "1") == required
+    assert observed["JIUWENSWARM_DATA_DIR"] != str(tmp_path)
+    assert bundle.os.environ[flag] == "parent-value"
