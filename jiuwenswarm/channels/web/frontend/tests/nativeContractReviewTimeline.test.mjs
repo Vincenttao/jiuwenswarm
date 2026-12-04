@@ -505,6 +505,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     const evidence = () => view.container.querySelector('[data-testid="contract-review-evidence-page"]');
     assert.match(evidence().textContent, /引用中的支付条款原文/);
     assert.match(evidence().textContent, /第 1 页/);
+    assert.match(evidence().textContent, /C1/);
     assert.deepEqual(calls.at(-1), ['contract_review.evidence', { ...scope, attempt: 1, seq: 1, ref: 'C1@V1:1' }]);
     await view.click('contract-review-open-evidence-C1@V1:p2');
     assert.equal(typeof resolveSecondPage, 'function');
@@ -516,6 +517,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     assert.doesNotMatch(evidence().textContent, /晚到的第二页原文/);
     evidenceRevoked = true;
     await waitForNativeReview(() => !evidence()?.textContent.includes('引用中的支付条款原文'), 240);
+    assert.match(view.container.textContent, /原页当前不可查看/);
     assert.doesNotMatch(view.container.textContent, /不可展示的存储路径/);
     redacted = true;
     await view.click('contract-review-trace-step-1');
