@@ -337,5 +337,37 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(requests(closed.json()["data"]))
                         self.assertEqual([waiting], requests(snapshot("original")))
 
+                        decision = dict(finance, submissionId="requires-owner-1", materialId="S1", version=1)
+                        plans["p2"]["confirmation"]["supplementDecisions"] = [dict(decision, private="draft-internal")]
+                        plans["p3"]["confirmation"]["supplementDecisions"] = [
+                            dict(decision, memberId="m-3-finance", submissionId="foreign-submission"),
+                        ]
+
+                        def decisions(view):
+                            return [card for card in view["cards"] if card["payload"].get("type") == "supplement-decision"]
+
+                        async with asyncio.timeout(5):
+                            while not decisions(snapshot("original")):
+                                await asyncio.sleep(0.02)
+                        saved = snapshot("original")
+                        pending, = decisions(saved)
+                        self.assertRegex(pending["entity_id"], r"^supplement-decision-[0-9a-f]{64}$")
+                        self.assertEqual({
+                            "type": "supplement-decision", "messageId": plans["p2"]["confirmation"]["messageId"],
+                            "planId": "p2", "planRev": 2, "runId": "run-2", **decision,
+                        }, pending["payload"])
+                        current = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, current.status_code, current.text)
+                        self.assertEqual([pending], decisions(current.json()["data"]))
+                        self.assertFalse(decisions(snapshot("other")))
+                        self.assertNotIn("draft-internal", current.text)
+                        await asyncio.sleep(0.65)
+                        self.assertEqual(saved, snapshot("original"))
+                        plans["p2"]["confirmation"]["supplementDecisions"] = []
+                        decided = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, decided.status_code, decided.text)
+                        self.assertFalse(decisions(decided.json()["data"]))
+                        self.assertEqual([pending], decisions(snapshot("original")))
+
                         unauthorized.add("p1")
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
