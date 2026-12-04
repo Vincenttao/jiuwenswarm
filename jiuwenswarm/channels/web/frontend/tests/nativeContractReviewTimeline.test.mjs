@@ -380,13 +380,17 @@ test('the native member area opens the correct expert when two batches use the s
         { operationKey: 'admit-23', action: 'admit', attempt: 1, state: 'ACCEPTED', taskId: 'remote-task-23' },
         { operationKey: 'resume-23', action: 'resume', attempt: 1, state: 'PENDING_VERIFICATION' },
         { operationKey: 'other-attempt', action: 'resume', attempt: 2, state: 'ACCEPTED', taskId: 'wrong-attempt-task' },
+        { operationKey: 'unproven-admit', action: 'admit', attempt: 1, state: 'ACCEPTED' },
       ],
       opinion: { state: 'REJECTED', revision: 1, reasonCode: 'CITATION_REJECTED' },
     };
     await waitForNativeReview(() => detail.textContent.includes('remote-task-23'), 240);
     assert.match(detail.textContent, /已受理/);
     assert.match(detail.textContent, /待核实/);
+    assert.match(detail.textContent, /resume-23/);
+    assert.doesNotMatch(detail.textContent, /unproven-admit/);
     assert.match(detail.textContent, /拒收/);
+    assert.match(detail.textContent, /意见第 1 版/);
     assert.match(detail.textContent, /引文|CITATION_REJECTED/);
     assert.doesNotMatch(detail.textContent, /验收通过/);
     activity = { ...activity, memberState: 'DELIVERED', opinion: { state: 'ACCEPTED', revision: 1 } };
