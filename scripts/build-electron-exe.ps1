@@ -40,6 +40,9 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 
 $PreviousProcessorArchitecture = $env:PROCESSOR_ARCHITECTURE
 $env:PROCESSOR_ARCHITECTURE = "AMD64"
+# 覆盖构建通过 UV_PROJECT_ENVIRONMENT 切换到独立测试 venv，结束后精确还原。
+$PreviousUvProjectEnvironment = $env:UV_PROJECT_ENVIRONMENT
+$UvProjectEnvironmentOverridden = $false
 
 try {
 
