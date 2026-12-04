@@ -57,7 +57,7 @@ export function ContractReviewOpinion({ id, scope, request }: {
             reply?.runId === runId && view) {
           const parsed = readOpinion(view);
           // Only this exact artifact may render: member, expected expert, attempt and revision.
-          if (parsed?.member === memberId && parsed.expert === expert &&
+          if (parsed && parsed.member === memberId && parsed.expert === expert &&
               parsed.attempt === attempt && parsed.revision === revision) {
             opinion = parsed;
           }
