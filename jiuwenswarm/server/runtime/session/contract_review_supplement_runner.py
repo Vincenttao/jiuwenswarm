@@ -64,12 +64,12 @@ class _Supplement:
         if (not all(_identifier(value) for value in (project, source_id, plan_id, run_id, command.message_id))
                 or type(rev) is not int or not 1 <= rev <= 2_147_483_647
                 or not isinstance(reply, str) or not _REPLY.fullmatch(reply)
-                or request is None or not _identifier(request.member_id)
+                or request is None or not _identifier(request.member_id) or not _header(command.message_id)
                 or not _header(request.request_id) or not _header(request.role)):
             raise _StaleSupplement
         files, usage = message.get("files"), message.get("usageDecision")
         if (not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict)
-                or not isinstance(usage, str) or not _USAGE.fullmatch(usage)):
+                or usage not in ("attachment", "pending")):
             raise _StaleSupplement
         ref = files[0].get("fileRef")
         if (not isinstance(ref, str) or not _DIGEST.fullmatch(ref)
@@ -89,11 +89,16 @@ def _receipt(response: httpx.Response, usage: str) -> dict[str, str]:
     body = _response_object(response)
     submission, operation = body.get("submissionId"), body.get("operationKey")
     if (body.get("usageDecision") != usage or {"code", "error"} & body.keys()
-            or not all(isinstance(value, str) and _RECEIPT_ID.fullmatch(value) for value in (submission, operation))):
+            or not isinstance(submission, str) or not _RECEIPT_ID.fullmatch(submission)
+            or (operation is None and usage != "pending")
+            or (operation is not None and (not isinstance(operation, str) or not _RECEIPT_ID.fullmatch(operation)))):
         # A malformed success can hide a committed upload. Retry by lookup, never by
         # issuing another upload in this attempt.
         raise ValueError("Invalid native supplement receipt")
-    return {"submissionId": submission, "usageDecision": usage, "operationKey": operation}
+    receipt = {"submissionId": submission, "usageDecision": usage}
+    if operation is not None:
+        receipt["operationKey"] = operation
+    return receipt
 
 
 async def _multipart(chunks: AsyncIterator[bytes], boundary: str) -> AsyncIterator[bytes]:
