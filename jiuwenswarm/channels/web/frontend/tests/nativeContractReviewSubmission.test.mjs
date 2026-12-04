@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import ts from 'typescript';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document,
@@ -150,4 +151,39 @@ test('the ordinary input mounts the explicit review action while retaining the n
   assert.match(inputArea, /<NativeReviewSubmission\b/);
   assert.match(inputArea, /data-testid="chat-panel-input-send"/);
   assert.match(inputArea, /getInstruction=\{extractRichContent\}/);
+});
+
+
+test('a valid receipt creates one source-chat bubble and is discoverable after a reload', () => {
+  window.localStorage.clear();
+  const path = 'src/components/ChatPanel/InputArea.tsx';
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback;
+  function visit(node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'NativeReviewSubmission') {
+      const prop = node.attributes.properties.find((item) => ts.isJsxAttribute(item) && item.name.getText(source) === 'onAccepted');
+      callback = prop?.initializer?.expression?.getText(source);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(callback);
+  const { outputText } = ts.transpileModule(`const accept = ${callback};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+  const messages = [];
+  const chat = { activeSessionId: 'different', getRuntime: () => ({ messages }),
+    addMessage(sessionId, message) { assert.equal(sessionId, 'bridge-chat'); messages.push(message); } };
+  const bindings = { useChatStore: { getState: () => chat }, useSessionStore: { getState: () => ({ getRuntime: () => ({}) }) },
+    EMPTY_SKILLS: [], inputRef: { current: null }, activeSessionId: 'bridge-chat', NEW_CONVERSATION_ID: 'new' };
+  const accept = new Function(...Object.keys(bindings), `${outputText}\nreturn accept;`)(...Object.values(bindings));
+  try {
+    accept('bridge-chat', messageId, instruction);
+    accept('bridge-chat', messageId, instruction);
+    assert.deepEqual(JSON.parse(window.localStorage.getItem('workswarm.contractReview.pending:bridge-chat')), [messageId]);
+    assert.equal(window.localStorage.getItem('workswarm.contractReview.pending:different'), null);
+    assert.doesNotMatch(JSON.stringify(window.localStorage), /核查第二期付款/);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].id, messageId);
+    assert.equal(messages[0].role, 'user');
+    assert.equal(messages[0].content, instruction);
+  } finally { window.localStorage.clear(); }
 });
