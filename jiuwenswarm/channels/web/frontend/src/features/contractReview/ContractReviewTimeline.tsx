@@ -557,6 +557,13 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     }
 
     function publish() {
+      if (refetchPending) {
+        // Keep the prior timeline, roster and receipts private until an authorized snapshot
+        // returns; nothing derived from the invalidated view may stay rendered.
+        setView(null);
+        publishContractReviewRoster(sessionId, []);
+        return;
+      }
       const decisions = new Map<string, DecisionView>();
       for (const [id, card] of snapshot?.decisions ?? []) {
         if (card) decisions.set(id, { card });
