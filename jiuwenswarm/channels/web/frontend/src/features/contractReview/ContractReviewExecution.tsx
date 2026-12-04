@@ -353,19 +353,100 @@ function StepDetail({ scope, seq, listRedacted, request, onDenied }: ExecutionAc
             <p className="text-text-muted"><time dateTime={view.occurredAt}>{view.occurredAt}</time></p>
           )}
           {view.safeError && <p className="break-words">{view.safeError}</p>}
-          {(['inputRefs', 'outputRefs'] as const).map((field) => view[field].length > 0 && (
-            <div key={field}>
-              <p className="text-text-muted">{t(`${copy}.${field}`)}</p>
-              <ul aria-label={t(`${copy}.${field}`)} className="list-disc space-y-1 break-all pl-5">
-                {view[field].map((ref) => <li key={ref}>{ref}</li>)}
-              </ul>
-            </div>
-          ))}
-          {view.inputRefs.length === 0 && view.outputRefs.length === 0 && (
-            <p className="text-text-muted">{t(`${copy}.noRefs`)}</p>
-          )}
+          <StepEvidence scope={stepScope} request={request} refs={view} />
         </>
       )}
+    </section>
+  );
+}
+
+type EvidenceSelection = { ref: string; target: NonNullable<ReturnType<typeof parseEvidenceRef>> };
+
+function StepEvidence({ scope, request, refs }: {
+  scope: StepScope;
+  request: ExecutionRequest;
+  refs: { inputRefs: string[]; outputRefs: string[] };
+}) {
+  const { t } = useTranslation();
+  const previewId = useId();
+  const [selected, setSelected] = useState<EvidenceSelection>();
+  const active = selected && (refs.inputRefs.includes(selected.ref) || refs.outputRefs.includes(selected.ref))
+    ? selected
+    : undefined;
+  const close = useCallback(() => {
+    setSelected((current) => current === selected ? undefined : current);
+  }, [selected]);
+
+  useLayoutEffect(() => {
+    if (selected && !active) close();
+  }, [selected, active, close]);
+
+  return (
+    <>
+      {(['inputRefs', 'outputRefs'] as const).map((field) => refs[field].length > 0 && (
+        <div key={field}>
+          <p className="text-text-muted">{t(`${copy}.${field}`)}</p>
+          <ul aria-label={t(`${copy}.${field}`)} className="list-disc space-y-1 break-all pl-5">
+            {refs[field].map((ref) => {
+              const target = parseEvidenceRef(ref);
+              const expanded = active?.ref === ref;
+              return (
+                <li key={ref}>
+                  {target ? (
+                    <Button size="sm" variant="quiet" className="max-w-full underline"
+                      aria-label={t(`${copy}.openEvidence`, { ref })} aria-expanded={expanded}
+                      aria-controls={expanded ? previewId : undefined}
+                      data-testid={`contract-review-open-evidence-${ref}`}
+                      onClick={() => expanded ? close() : setSelected({ ref, target })}>
+                      {ref}
+                    </Button>
+                  ) : ref}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+      {!refs.inputRefs.length && !refs.outputRefs.length && (
+        <p className="text-text-muted">{t(`${copy}.noRefs`)}</p>
+      )}
+      {active && (
+        <EvidencePreview key={active.ref} id={previewId} scope={scope} selection={active} request={request} onClose={close} />
+      )}
+    </>
+  );
+}
+
+function EvidencePreview({ id, scope, selection: { ref, target }, request, onClose }: {
+  id: string;
+  scope: StepScope;
+  selection: EvidenceSelection;
+  request: ExecutionRequest;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const evidenceScope = useMemo<EvidenceScope>(() => ({ ...scope, ref }), [scope, ref]);
+  const load = useCallback(async () => readEvidencePage(await requestExecutionView(request, 'evidence', evidenceScope), target),
+    [request, evidenceScope, target]);
+  const { view, failed } = useExecutionView(load, onClose);
+
+  return (
+    <section id={id} aria-labelledby={titleId} className="space-y-2 rounded-md border border-border p-2"
+      data-testid={view ? 'contract-review-evidence-page' : undefined}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p id={titleId} className="font-medium">{t(`${copy}.evidenceTitle`)}</p>
+        <Button size="sm" variant="quiet" onClick={onClose}>{t(`${copy}.closeEvidence`)}</Button>
+      </div>
+      {view ? (
+        <>
+          <div className="flex flex-wrap gap-2 text-text-muted">
+            <span>{t(`${copy}.evidenceVersion`, { version: view.version })}</span>
+            <span>{t('contractReview.page', { page: view.page })}</span>
+          </div>
+          <p className="whitespace-pre-wrap break-words">{view.text}</p>
+        </>
+      ) : <ViewNotice failed={failed} />}
     </section>
   );
 }
