@@ -188,6 +188,7 @@
       "confirm": "提交用途决定",
       "attachmentOutcome": "补件已确认为附件，合同正文未变更。",
       "revisionOutcome": "正文已更新至 {{version}}，原批次已冻结。",
+      "unchangedRevisionOutcome": "正文仍为 {{version}}。",
       "error": "未能确认补件用途决定。请检查当前卡片后重试。"
     },
     "submission": {
