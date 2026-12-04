@@ -154,6 +154,32 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="intake"))
                     staged.assert_called_with("original", "alice", "bridge", file_ref, upload["filename"])
                     ordinary.assert_not_awaited()
+                    status_url = f"/api/v1/contract-review/commands/{first}"
+                    queued = await client.get(status_url, headers=headers)
+                    self.assertEqual({"messageId": first, "status": "pending"}, queued.json()["data"])
+                    committed = {"submissionId": "paid-1", "usageDecision": "attachment", "operationKey": "resume-1"}
+                    self.assertTrue(store.complete(first, claim.lease_token, committed, now=13))
+
+                    async def current_receipt(command, route, **_):
+                        self.assertEqual(first, command.message_id)
+                        self.assertEqual(f"/members/finance-1/supplements/receipts/{first}?attempt=1&requestId=needs-measurement",
+                                         route)
+                        return httpx.Response(200, json=dict(committed, private="sensitive raw detail"))
+
+                    with patch("jiuwenswarm.server.agent_http_routes._request_native_review_api",
+                               side_effect=current_receipt):
+                        ready = await client.get(status_url, headers=headers)
+                        self.assertEqual(200, ready.status_code, ready.text)
+                        self.assertEqual({"messageId": first, "status": "supplement_received",
+                                          "supplement": {"submissionId": "paid-1", "usageDecision": "attachment"}},
+                                         ready.json()["data"])
+                        self.assertNotIn("resume-1", ready.text)
+                        self.assertNotIn("sensitive raw detail", ready.text)
+                    with patch("jiuwenswarm.server.agent_http_routes._request_native_review_api",
+                               return_value=httpx.Response(403)):
+                        denied = await client.get(status_url, headers=headers)
+                        self.assertEqual(404, denied.status_code)
+                        self.assertNotIn("paid-1", denied.text)
 
     async def test_native_plan_receipt_requires_the_original_session_and_current_access(self):
         with tempfile.TemporaryDirectory() as directory:
