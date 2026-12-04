@@ -19,7 +19,28 @@
     "missingSpecialist": "有必需的专家尚未选定，无法确认方案。",
     "invalidPlan": "当前会审方案无法确认。",
     "conflict": "会审方案已变更。请重新打开此会话并查看最新方案。",
-    "error": "无法完成会审请求，请重试。"
+    "error": "无法完成会审请求，请重试。",
+    "submission": {
+      "chooseFiles": "选择会审 PDF",
+      "fileHint": "请选择 1 至 8 个 PDF（每个最多 32 MiB），并在聊天输入框中填写会审要求。",
+      "fileRole": "{{name}} 的材料角色",
+      "chooseRole": "选择材料角色",
+      "roles": {
+        "contract": "合同",
+        "bill-of-quantities": "工程量清单",
+        "drawing": "图纸",
+        "schedule": "进度计划"
+      },
+      "send": "提交会审",
+      "sending": "正在提交会审…",
+      "instructionRequired": "请先在聊天输入框中填写会审要求。",
+      "invalidFiles": "请选择 1 至 8 个有效的 PDF，每个文件不超过 32 MiB。",
+      "invalidRoles": "请为每个 PDF 选择材料角色，并且只将一份 PDF 标记为合同。",
+      "ordinaryAttachments": "请先移除聊天附件和素材引用，再通过此处选择要提交会审的 PDF。",
+      "secureContextRequired": "当前页面无法计算文件校验值。请通过 HTTPS 或使用桌面客户端提交会审。",
+      "uploadNotReady": "服务器上的文件尚未就绪。请重新提交以上传文件。",
+      "receiptUnknown": "未确认是否提交成功。请用相同的会审要求、PDF 和材料角色重试。"
+    }
   },
   "pluginReplacement": {
     "title": "插件已存在",
