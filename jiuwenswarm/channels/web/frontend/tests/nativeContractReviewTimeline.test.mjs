@@ -266,3 +266,52 @@ test('native edits use eligible candidates and the shown revision and survive re
     assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
   } finally { await view.close(); }
 });
+
+test('pending clause decisions use explicit inclusion or omission', async () => {
+  const undecided = {
+    ...plan,
+    members: [...plan.members, { specialty: 'structure', selectedExpert: 'structure-1',
+      requiredByPolicy: false, candidates: [{ id: 'structure-1', eligible: true }], evidence: [] }],
+    assessment: { needsConfirmation: ['structure', 'cost'],
+      evidence: [{ specialty: 'cost', page: 4, quote: '工程量计价范围有待核对' }] },
+    additions: [],
+  };
+  const calls = [];
+  let current = undecided;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') return snapshot;
+    if (method === 'contract_review.plan') return { messageId, status: 'plan_ready', plan: current };
+    assert.equal(method, 'contract_review.revise');
+    calls.push(params);
+    current = { ...current, rev: current.rev + 1, digest: 'f'.repeat(64), assessment: {
+      ...current.assessment,
+      needsConfirmation: current.assessment.needsConfirmation.filter((specialty) => specialty !== params.specialty),
+    } };
+    return { messageId, status: 'plan_ready', plan: current };
+  });
+  async function enterReason(text) {
+    const reason = view.container.querySelector('[data-testid="contract-review-edit-reason"]');
+    const setText = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    await act(async () => {
+      setText.call(reason, text);
+      reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+  try {
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    assert.match(view.container.textContent, /工程量计价范围有待核对/);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-choose-structure"]'), null);
+    await view.click('contract-review-add-structure');
+    await enterReason('需要核对结构计算依据');
+    await view.click('contract-review-edit-save');
+    assert.deepEqual(calls[0], { session_id: 'original', messageId, planId: 'p1', rev: 2,
+      action: 'add', specialty: 'structure', expert: 'structure-1', reason: '需要核对结构计算依据' });
+    await view.click('contract-review-remove-cost');
+    await enterReason('本次付款争议已有财务负责');
+    await view.click('contract-review-edit-save');
+    assert.deepEqual(calls[1], { session_id: 'original', messageId, planId: 'p1', rev: 3,
+      action: 'remove', specialty: 'cost', reason: '本次付款争议已有财务负责' });
+    assert.ok(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`));
+  } finally { await view.close(); }
+});
