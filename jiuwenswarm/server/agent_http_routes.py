@@ -437,10 +437,21 @@ async def _runtime_contract_review(
         return fail(503, "CONTRACT_REVIEW_UNAVAILABLE", "Unable to record contract review submission")
     if command is None:
         return fail(400, "INVALID_REQUEST", "Invalid contract review submission")
+    payload = {"messageId": command.message_id, "status": "accepted"}
+    if isinstance(sink, SSESink):
+        from jiuwenswarm.common.schema.agent import AgentResponse
+
+        await sink.send_response(AgentResponse(
+            request_id=agent_request.request_id,
+            channel_id=agent_request.channel_id,
+            ok=True,
+            payload=payload,
+        ))
+        return StreamingResponse(sink.frames(), media_type="text/event-stream")
     return JSONResponse(_client_json({
         "request_id": agent_request.request_id,
         "ok": True,
-        "payload": {"messageId": command.message_id, "status": "accepted"},
+        "payload": payload,
     }), status_code=202)
 
 
