@@ -309,7 +309,7 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
   const resolved = write.kind === 'resolved';
   const sending = write.kind === 'sending';
   const explanation = reason.trim();
-  const canSubmit = ready !== undefined && selected !== null && explanation.length > 0 &&
+  const canSubmit = ready !== undefined && choice !== null && explanation.length > 0 &&
     explanation.length <= maxReasonLength && !sending && !resolved;
 
   function toggle() {
@@ -320,6 +320,7 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     }
     // Every open is an explicit read; reopening drops the old reply instead of replaying it.
     setOpen(true);
+    setHalted(false);
     void load();
   }
 
