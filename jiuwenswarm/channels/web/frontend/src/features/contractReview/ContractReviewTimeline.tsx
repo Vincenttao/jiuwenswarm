@@ -528,6 +528,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     let denied = false;
     let snapshotInFlight = false;
     let snapshotQueued = false;
+    // A reset invalidates the rendered view until an authoritative snapshot replaces the cursor.
+    let refetchPending = false;
     let snapshotTimer: number | undefined;
     let rawSnapshot: FeedSnapshot | null = null;
     let feed: ContractReviewFeed | null = null;
