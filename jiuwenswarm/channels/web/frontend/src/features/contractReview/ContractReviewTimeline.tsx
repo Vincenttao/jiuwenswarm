@@ -497,6 +497,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           progress ? [{ messageId, state: progress }] : [],
         ),
         remove: removeReceiptAndCard,
+        canReply,
+        requestSupplement,
       });
       const roster: ContractReviewRosterMember[] = [];
       if (snapshot?.cards.length) {
@@ -507,6 +509,23 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       }
       publishContractReviewRoster(sessionId, roster);
     }
+
+    function canReply(card: SupplementCard): boolean {
+      // Async hashing and uploads must consult the latest authorized snapshot, not the rendered one.
+      return current && !denied && snapshot?.supplements.some(({ key }) => key === card.key) === true;
+    }
+
+    const requestSupplement: SupplementRequest = async (card, method, params) => {
+      if (!canReply(card)) return;
+      try {
+        const result = await request(method, params);
+        if (canReply(card) && isUnavailable(result)) removeReceiptAndCard(card.messageId);
+        return result;
+      } catch (error) {
+        if (canReply(card) && isUnavailable(error)) removeReceiptAndCard(card.messageId);
+        throw error;
+      }
+    };
 
     function removeReceiptAndCard(messageId: string) {
       if (!current || denied) return;
@@ -519,6 +538,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           ...snapshot,
           cards: snapshot.cards.filter((card) => card.messageId !== messageId),
           reports: snapshot.reports.filter((report) => report.messageId !== messageId),
+          supplements: snapshot.supplements.filter((card) => card.messageId !== messageId),
           experts: snapshot.experts.filter((member) => member.messageId !== messageId),
         };
       }
