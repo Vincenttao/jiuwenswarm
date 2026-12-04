@@ -378,7 +378,13 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     }
 
     async function loadSnapshot() {
-      const sequence = ++snapshotSequence;
+      if (!current || denied) return;
+      if (snapshotInFlight) {
+        snapshotQueued = true;
+        return;
+      }
+      window.clearTimeout(snapshotTimer);
+      snapshotTimer = undefined;
       snapshotInFlight = true;
       try {
         const value = await request('contract_review.snapshot', { session_id: sessionId });
@@ -387,11 +393,9 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           denySession();
           return;
         }
-        if (sequence !== snapshotSequence) return;
 
         const firstSnapshot = snapshot === null;
-        const next = readSnapshot(value);
-        snapshot = { ...next, cards: next.cards.filter((card) => !unavailable.has(card.messageId)) };
+        snapshot = readSnapshot(value, unavailable);
         if (firstSnapshot) {
           updateStorage((ids) => [...ids, ...receipts.keys()]);
           for (const [id, receipt] of receipts) void poll(id, receipt);
@@ -402,17 +406,18 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         }
         publish();
       } catch (error) {
-        if (!current || denied) return;
-        if (isUnavailable(error)) {
-          denySession();
-        } else if (sequence === snapshotSequence && !snapshot && receipts.size) {
-          snapshotTimer = window.setTimeout(() => {
-            snapshotTimer = undefined;
-            void loadSnapshot();
-          }, pollDelayMs);
-        }
+        if (current && !denied && isUnavailable(error)) denySession();
       } finally {
-        if (sequence === snapshotSequence) snapshotInFlight = false;
+        snapshotInFlight = false;
+        if (current && !denied) {
+          if (snapshotQueued) {
+            snapshotQueued = false;
+            void loadSnapshot();
+          } else if (snapshot?.cards.length || (!snapshot && receipts.size)) {
+            const delay = snapshot ? snapshotPollDelayMs : pollDelayMs;
+            snapshotTimer = window.setTimeout(() => void loadSnapshot(), delay);
+          }
+        }
       }
     }
 
