@@ -485,6 +485,11 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         "lastSyncedAt": None, "events": [dict(step, secret="private output")],
                         "nextCursor": 2, "hasMore": False,
                     })
+                if tail == "members/legal-1/attempts/1/steps/2/evidence":
+                    if revoked or request.url.params.get("ref") != "C1@V1:1":
+                        return httpx.Response(404, json={"detail": "private material identity"})
+                    return httpx.Response(200, json={"materialId": "C1", "version": 1, "page": 1,
+                                                     "text": "引用中的付款条件", "private": "storage-path"})
                 self.assertEqual("members/legal-1/attempts/1/steps/2", tail)
                 if revoked == "unavailable-body":
                     return httpx.Response(200, json={"seq": 2, "redacted": True})
@@ -532,7 +537,27 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                     headers=headers)
                         self.assertEqual(200, response.status_code, response.text)
                         self.assertEqual(step, response.json()["data"]["view"])
+                        citation = dict(member, attempt=1, seq=2, ref="C1@V1:1")
+                        opened = await client.get(route + "/evidence", params=citation, headers=headers)
+                        self.assertEqual(200, opened.status_code, opened.text)
+                        self.assertEqual("no-store", opened.headers["cache-control"])
+                        self.assertEqual({"materialId": "C1", "version": 1, "page": 1, "text": "引用中的付款条件"},
+                                         opened.json()["data"]["view"])
+                        self.assertNotIn("storage-path", opened.text)
+                        copied = await client.get(route + "/evidence", params=citation,
+                                                  headers={**headers, "x-session-id": "copied"})
+                        self.assertEqual(404, copied.status_code)
+                        forged = await client.get(route + "/evidence", params=dict(citation, ref="C1@V1:p2"), headers=headers)
+                        self.assertEqual(404, forged.status_code)
+                        self.assertNotIn("private material identity", forged.text)
+                        before_invalid = len(calls)
+                        invalid = await client.get(route + "/evidence", params=dict(citation, ref="../C1@V1:p1"), headers=headers)
+                        self.assertEqual(400, invalid.status_code)
+                        self.assertEqual(before_invalid, len(calls))
                         revoked = True
+                        denied = await client.get(route + "/evidence", params=citation, headers=headers)
+                        self.assertEqual(404, denied.status_code)
+                        self.assertNotIn("引用中的付款条件", denied.text)
                         response = await client.get(route + "/step", params=dict(member, attempt=1, seq=2),
                                                     headers=headers)
                         self.assertEqual(200, response.status_code, response.text)
