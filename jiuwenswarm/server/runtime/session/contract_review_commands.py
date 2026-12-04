@@ -130,8 +130,10 @@ class ContractReviewCommandStore:
         ).fetchone()
         return _record(row)
 
-    def claim(self, *, now: float, lease_seconds: float) -> ContractReviewCommand | None:
-        """Lease the oldest eligible record, rotating the token on recovery."""
+    def claim(
+        self, *, now: float, lease_seconds: float, branch: str | None = None,
+    ) -> ContractReviewCommand | None:
+        """Lease the oldest eligible record, optionally restricted to one branch."""
         until = now + lease_seconds
         if not math.isfinite(now) or not math.isfinite(until) or until <= now:
             raise ValueError("Lease must expire at a finite time after now")
@@ -139,8 +141,9 @@ class ContractReviewCommandStore:
             row = conn.execute("""
                 SELECT sequence FROM contract_review_commands
                 WHERE receipt IS NULL AND (lease_until IS NULL OR lease_until <= ?)
+                    AND (? IS NULL OR branch = ?)
                 ORDER BY sequence LIMIT 1
-            """, (now,)).fetchone()
+            """, (now, branch, branch)).fetchone()
             if row is None:
                 return None
             sequence = row["sequence"]
