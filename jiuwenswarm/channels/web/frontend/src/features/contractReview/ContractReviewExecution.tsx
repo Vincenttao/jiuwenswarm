@@ -333,8 +333,9 @@ function StepDetail({ scope, seq, listRedacted, request, onDenied }: ExecutionAc
   scope: AttemptScope; seq: number; listRedacted: boolean;
 }) {
   const { t } = useTranslation();
-  const load = useCallback(async () => readStep(await requestExecutionView(request, 'step', { ...scope, seq }), seq),
-    [request, scope, seq]);
+  const stepScope = useMemo(() => ({ ...scope, seq }), [scope, seq]);
+  const load = useCallback(async () => readStep(await requestExecutionView(request, 'step', stepScope), stepScope.seq),
+    [request, stepScope]);
   const { view, failed } = useExecutionView(load, onDenied);
   const titleId = useId();
   return (
