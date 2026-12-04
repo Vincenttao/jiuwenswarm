@@ -163,6 +163,21 @@
     "pendingDecisions": "请先决定是否将待确认的专业纳入会审。",
     "conflict": "会审方案已变更。请重新打开方案查看最新版本。",
     "error": "无法完成会审请求，请重试。",
+    "selection": {
+      "stale": "专家目录或审查策略已更新，之前的选择已失效。请先刷新会审方案，再显式确认当前版本。",
+      "revoked": "专家授权已撤销，之前的选择已失效。请先刷新会审方案，再显式确认当前版本。",
+      "refresh": "刷新会审方案",
+      "retry": "重试刷新会审方案",
+      "refreshFailed": "未能确认刷新结果，会审方案保持阻塞。请重试刷新：服务端会复用已完成的刷新，不会重复写入。",
+      "changedTitle": "会审选择已更新，请核对下列变化后重新确认当前版本。",
+      "catalog": "目录版本：{{before}} → {{after}}",
+      "policy": "审查策略版本：{{before}} → {{after}}",
+      "expert": "{{specialty}}：{{before}} → {{after}}",
+      "candidatesAdded": "新增候选专家：{{candidates}}",
+      "candidatesRemoved": "移除候选专家：{{candidates}}",
+      "specialtyAdded": "新增专业：{{specialties}}",
+      "specialtyRemoved": "移除专业：{{specialties}}"
+    },
     "edit": {
       "choose": "为{{specialty}}选择专家",
       "remove": "移除{{specialty}}",
