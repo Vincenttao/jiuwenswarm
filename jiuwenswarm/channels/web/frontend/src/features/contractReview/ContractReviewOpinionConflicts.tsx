@@ -46,6 +46,8 @@ type ResolutionDecision = 'adopt' | 'restore';
 interface ConflictChoice {
   digest: string;
   decision: ResolutionDecision;
+  // The exact revision the decision was staged at; no refresh may retarget it.
+  revision: number;
 }
 
 type WriteState =
