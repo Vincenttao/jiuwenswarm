@@ -529,6 +529,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     let snapshotInFlight = false;
     let snapshotQueued = false;
     let snapshotTimer: number | undefined;
+    let rawSnapshot: FeedSnapshot | null = null;
+    let feed: ContractReviewFeed | null = null;
 
     try {
       for (const id of parseReceiptIds(window.localStorage.getItem(storageKey))) {
