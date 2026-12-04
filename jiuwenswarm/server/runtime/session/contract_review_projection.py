@@ -240,7 +240,10 @@ def read_review_snapshot_readonly(
     scope = _scope(host_id, session_id, project_id)
     with _readonly_projection(path, timeout=30.0) as conn:
         legacy = _is_legacy_projection(conn)
-        snapshot = {"highSequence": 0, **{bucket: [] for bucket in _BUCKETS.values()}} if legacy else _read_snapshot(conn, scope)
+        if legacy:
+            snapshot = {"highSequence": 0, **{bucket: [] for bucket in _BUCKETS.values()}}
+        else:
+            snapshot = _read_snapshot(conn, scope)
         if event_page is not None:
             snapshot["eventSequences"] = [] if legacy else [row[0] for row in conn.execute("""
                 SELECT sequence FROM contract_review_events
