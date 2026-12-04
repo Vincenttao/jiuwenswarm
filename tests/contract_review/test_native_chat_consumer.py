@@ -32,6 +32,12 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                                   ]}, {"project": "bridge"})
             denied = store.submit("desktop", "old-owner", "other-session", "key-2", "intake",
                                   queued.message, {"project": "bridge"})
+            scan_path = sessions / "scan-session" / "uploads" / "bridge.pdf"
+            scan_path.parent.mkdir(parents=True)
+            scan_pdf = b"%PDF-1.7\nscan without extractable text"
+            scan_path.write_bytes(scan_pdf)
+            scan = store.submit("desktop", "alice", "scan-session", "key-3", "intake",
+                                queued.message, queued.target)
             key = "fixture-native-review-signing-key-with-32-bytes"
             seen = []
 
@@ -47,9 +53,15 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 body = await request.aread()
                 seen.append(request.url.path)
                 if request.url.path.endswith("/intakes"):
-                    self.assertEqual(queued.message_id, json.loads(body)["messageId"])
-                    return httpx.Response(201, json={"intakeId": "i1"})
+                    source = json.loads(body)
+                    is_scan = source["sessionId"] == "scan-session"
+                    self.assertEqual(scan.message_id if is_scan else queued.message_id, source["messageId"])
+                    return httpx.Response(201, json={"intakeId": "scan" if is_scan else "i1"})
                 if request.method == "PUT":
+                    if "/scan/" in request.url.path:
+                        self.assertEqual(scan_pdf, body)
+                        return httpx.Response(422, json={"code": "PDF_PAGE_NO_TEXT",
+                                                         "page": 2, "detail": "/private/example.pdf"})
                     self.assertEqual(pdf, body)
                     return httpx.Response(201, json={"role": "contract", "contractId": "C1",
                                                      "materialId": "C1", "version": 1})
@@ -60,7 +72,7 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 return make_client(*args, **kwargs, transport=httpx.MockTransport(receive))
 
             def metadata(session_id, **_):
-                return {"user_id": "alice" if session_id == "native-session" else "other",
+                return {"user_id": "alice" if session_id in {"native-session", "scan-session"} else "other",
                         "project_id": "bridge"}
 
             with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
@@ -79,10 +91,14 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                                                     queued.message, queued.target)
                             rejected = store.submit("desktop", "old-owner", "other-session", "key-2", "intake",
                                                     denied.message, denied.target)
-                            if finished.receipt and rejected.receipt:
+                            invalid = store.submit("desktop", "alice", "scan-session", "key-3", "intake",
+                                                   scan.message, scan.target)
+                            if finished.receipt and rejected.receipt and invalid.receipt:
                                 break
                             await asyncio.sleep(0.02)
             self.assertEqual({"planId": "p1", "rev": 1}, finished.receipt)
             self.assertEqual("FORBIDDEN", rejected.receipt["code"])
+            self.assertEqual({"code": "PDF_PAGE_NO_TEXT", "page": 2}, invalid.receipt)
             self.assertEqual(["/v1/projects/bridge/intakes", "/v1/projects/bridge/intakes/i1/materials/attached-pdf",
-                              "/v1/projects/bridge/contracts/C1/plans"], seen)
+                              "/v1/projects/bridge/contracts/C1/plans", "/v1/projects/bridge/intakes",
+                             "/v1/projects/bridge/intakes/scan/materials/attached-pdf"], seen)
