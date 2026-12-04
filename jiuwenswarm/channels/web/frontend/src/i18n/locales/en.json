@@ -188,6 +188,7 @@
       "confirm": "Submit usage decision",
       "attachmentOutcome": "Supplement confirmed as an attachment. The contract text is unchanged.",
       "revisionOutcome": "Contract text updated to {{version}}. The original batch is frozen.",
+      "unchangedRevisionOutcome": "The contract text remains at {{version}}.",
       "error": "The supplement usage decision could not be confirmed. Check the current card before retrying."
     },
     "submission": {
