@@ -63,7 +63,7 @@ async def _poll(
     client: httpx.AsyncClient, host_id: str, signing_key: bytes, *, recovery: bool = False,
 ) -> None:
     from .contract_review_intake_runner import SourceForbidden
-    from .contract_review_recovery import recover_native_confirmation
+    from .contract_review_confirmation import recover_native_confirmation
 
     authorizer = partial(authorize_native_intake, signing_key=signing_key)
     cursors: dict[Path, tuple[int, int]] = {}
