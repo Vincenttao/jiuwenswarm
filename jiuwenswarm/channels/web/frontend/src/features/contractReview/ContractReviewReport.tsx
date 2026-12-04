@@ -26,7 +26,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function accessDenied(value: unknown): boolean {
+export function accessDenied(value: unknown): boolean {
   const response = record(value);
   return [response, record(response?.error), record(response?.payload)].some((item) => {
     const { code, status } = item ?? {};
