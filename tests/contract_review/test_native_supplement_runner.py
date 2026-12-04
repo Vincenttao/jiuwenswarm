@@ -78,7 +78,7 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(tm
             return httpx.Response(200, json=receipt) if committed else httpx.Response(404)
         if path == "/upload-tickets":
             assert json.loads(await request.aread()) == {
-                "action": "supplement", "member": "finance-1", "requestId": command.message_id,
+                "action": "supplement", "member": "finance-1", "request_id": command.message_id,
             }
             return httpx.Response(201, json={"token": "scope-one", "uploadUrl": "/untrusted-do-not-follow"})
         assert path == "/members/finance-1/supplements" and request.method == "POST"
