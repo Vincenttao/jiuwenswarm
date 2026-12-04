@@ -130,6 +130,26 @@ export function ContractReviewReport({ card, coordinator, sessionId, request }: 
   );
 }
 
+/** Shared finding presentation so published reports and accepted opinions cannot drift apart. */
+export function ReviewFindings({ findings }: { findings: NonNullable<ReturnType<typeof readFinding>>[] }) {
+  const { t } = useTranslation();
+  return (
+    <ul className="space-y-2">
+      {findings.map(({ item, result, comment, basis }, index) => (
+        <li key={index}>
+          <p className="whitespace-pre-wrap font-medium">{item}</p>
+          <p className="whitespace-pre-wrap">{result}</p>
+          {comment && <p className="whitespace-pre-wrap text-text-muted">{comment}</p>}
+          <blockquote className="mt-1 border-l-2 border-border pl-2 text-text-muted">
+            <p>{basis.materialId} · {basis.version} · {t('contractReview.page', { page: basis.page })}</p>
+            <p className="whitespace-pre-wrap">{basis.quote}</p>
+          </blockquote>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReportDetails({ id, card: { messageId, runId, planId, planRev, revision, digest }, sessionId, request }: {
   id: string;
   card: ReportRef;
