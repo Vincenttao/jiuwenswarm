@@ -335,6 +335,10 @@ function StepDetail({ scope, seq, listRedacted, request, onDenied }: ExecutionAc
           {(view.kind || view.toolName || view.phase) && (
             <p>{t(`${copy}.sequence`, { seq })}<StepLabel step={view} /></p>
           )}
+          {view.occurredAt && (
+            <p className="text-text-muted"><time dateTime={view.occurredAt}>{view.occurredAt}</time></p>
+          )}
+          {view.safeError && <p className="break-words">{view.safeError}</p>}
           {(['inputRefs', 'outputRefs'] as const).map((field) => view[field].length > 0 && (
             <div key={field}>
               <p className="text-text-muted">{t(`${copy}.${field}`)}</p>
