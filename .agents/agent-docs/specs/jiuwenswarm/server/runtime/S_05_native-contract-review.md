@@ -35,6 +35,9 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.revise` | `PATCH /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId`、`rev`、`action`、`specialty`、`reason` 及动作要求的 `expert`。Java 在保存时比对修订号。成功后返回当前计划。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
 | `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`members`、`cards`、`tasks`。确认后包含原会话的专业成员和待派单任务。查看计划正文仍走计划查询。 |
+| `contract_review.graph` | `GET /api/v1/contract-review/commands/{messageId}/execution/graph` | 以 `runId` 打开原会话的确认批次，返回合同版本、成员、报告节点和实际依赖边。 |
+| `contract_review.attempts` | `GET /api/v1/contract-review/commands/{messageId}/execution/attempts` | 以 `runId` 和 `memberId` 查询成员的活动尝试和已采集尝试。 |
+| `contract_review.steps` 与 `contract_review.step` | `GET /api/v1/contract-review/commands/{messageId}/execution/{steps 或 step}` | 按同一批次、成员和尝试读取已验证步骤前缀。列表可用 `after` 分页，详情按 `seq` 读取和重查授权。 |
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
 
@@ -58,7 +61,9 @@ Java 在确认事务内记录来源会话和批次。宿主后台从同一事务
 
 快照对已确认批次再次读取 Java 的来源绑定及当前尝试证据。宿主只向已授权的原会话返回匹配成员的派单操作和意见状态。有效的发送租约显示「派单中」。回执不明确或发送租约过期时显示「待核实」。只有已持久化的受理记录及任务标识才显示「已受理」。意见通过、拒收和待复核分别引用已记录的意见修订、拒收码和未裁决冲突。协调员详情按批次显示同一组证据。刷新不创建派单，意见原文仍走独立授权接口。
 
-执行 Graph、报告发布和增量订阅待接入。
+从协调员批次或专家详情打开执行 Graph，选择成员后可查看当前和历史尝试的步骤。Graph 和轨迹请求由宿主验证原消息的确认记录及实际成员，再使用当前登录主体读取 Java 数据。每次步骤详情查询都重查材料访问权。已撤销授权的步骤仅返回脱敏信息。采集冲突缩短连续前缀后，详情也仅能读取前缀中的序号。
+
+报告发布、轨迹中的原页打开动作和增量订阅待接入。
 
 ## 验证入口
 
