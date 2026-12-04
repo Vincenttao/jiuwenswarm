@@ -464,11 +464,14 @@ const snapshotPollDelayMs = 1800;
 
 type ReceiptProgress = { kind: 'pending' } | { kind: 'failed'; scanned: boolean; page: number | null };
 type Receipt = { progress: ReceiptProgress | null; timer?: number };
+type DecisionView = { card: SupplementDecisionCard; outcome?: SupplementDecisionOutcome };
 
 interface TimelineView {
   request: ReviewRequest;
   snapshot: ReturnType<typeof readSnapshot>;
   progress: { messageId: string; state: ReceiptProgress }[];
+  decisions: DecisionView[];
+  decideSupplement: DecideSupplement;
   remove: (messageId: string) => void;
   canReply: (card: SupplementCard) => boolean;
   canShowSupplementReceipt: (card: SupplementCard) => boolean;
