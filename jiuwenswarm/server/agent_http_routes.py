@@ -777,6 +777,8 @@ async def _runtime_contract_review_plan(
                     or any(char not in "0123456789abcdef" for char in digest)):
                 return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
             await recheck_native_source(command)
+        # The confirmation proof is host-only; the snapshot publishes its allowlisted projection.
+        plan.pop("confirmation", None)
         return respond({"messageId": command.message_id, "status": "plan_ready", "plan": plan})
     except PermissionError:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
