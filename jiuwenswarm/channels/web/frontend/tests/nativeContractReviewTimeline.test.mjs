@@ -220,6 +220,73 @@ test('report details load on explicit open and disappear after material or sessi
   } finally { await view.close(); }
 });
 
+test('native supplement selects a reply card, stages one PDF, and sends only its opaque target', async () => {
+  const a = 'supplement-' + 'a'.repeat(64);
+  const b = 'supplement-' + 'b'.repeat(64);
+  const otherMessage = 'b'.repeat(32);
+  const identities = [
+    { messageId, planId: 'p1', runId: 'run-1', memberId: 'finance-1' },
+    { messageId: otherMessage, planId: 'p2', runId: 'run-2', memberId: 'finance-2' },
+  ];
+  const assignments = identities.map((scope) => ({ ...scope, specialty: 'finance', expert: 'finance-v1' }));
+  const members = assignments.map((payload) => ({ kind: 'member',
+    entity_id: JSON.stringify([payload.runId, payload.memberId]), payload }));
+  const tasks = assignments.map((payload) => ({ kind: 'task', payload: { ...payload, state: 'PENDING_DISPATCH' } }));
+  const requests = identities.map((identity, index) => ({
+    kind: 'card', entity_id: index ? b : a, version: 1, sequence: index + 8,
+    payload: { type: 'supplement-request', ...identity, planRev: 2, attempt: 1,
+      requestId: 'request-' + index, role: 'schedule' },
+  }));
+  const calls = [];
+  let lost = true;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (params.session_id === 'elsewhere') return empty;
+      return { ...snapshot, highSequence: 9, members, tasks, cards: [
+        ...requests, planCard, { ...planCard, entity_id: 'i2:plan:2',
+          payload: { messageId: otherMessage, intakeId: 'i2', planId: 'p2', rev: 2 } },
+      ] };
+    }
+    if (method === 'contract_review.upload') {
+      calls.push([method, params]);
+      return { fileRef: params.fileRef, offset: params.size, complete: true, filename: `review-${params.fileRef}.pdf` };
+    }
+    assert.equal(method, 'chat.send');
+    calls.push([method, params]);
+    if (lost) { lost = false; throw new Error('response lost'); }
+    return { messageId: 'c'.repeat(32), status: 'accepted' };
+  });
+  try {
+    await view.render('original');
+    assert.equal(view.container.querySelectorAll('[data-testid="contract-review-supplement-card"]').length, 2);
+    assert.equal(calls.length, 0);
+    await view.click(`contract-review-reply-${b}`);
+    const input = view.container.querySelector('[data-testid="contract-review-supplement-file"]');
+    assert.ok(input);
+    const file = new File(['%PDF-1.7\n补件样本'], '补件.pdf', { type: 'application/pdf' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    await view.click('contract-review-send-supplement');
+    await act(async () => new Promise((done) => window.setTimeout(done, 40)));
+    await view.click('contract-review-send-supplement');
+    await act(async () => new Promise((done) => window.setTimeout(done, 40)));
+    const sends = calls.filter(([method]) => method === 'chat.send').map(([, params]) => params);
+    assert.equal(sends.length, 2);
+    assert.equal(calls[0][0], 'contract_review.upload');
+    assert.equal(sends[0].session_id, 'original');
+    const submitted = sends[0].contract_review;
+    assert.deepEqual(Object.keys(submitted).sort(), ['files', 'replyTo', 'submissionKey', 'usageDecision']);
+    assert.equal(submitted.replyTo, b);
+    assert.equal(submitted.usageDecision, 'attachment');
+    assert.equal(submitted.files[0].role, 'schedule');
+    assert.match(submitted.submissionKey, /^[a-zA-Z0-9_.-]+$/);
+    assert.deepEqual(sends[0], sends[1]);
+    assert.match(view.container.textContent, /补件已提交/);
+    await view.render('elsewhere');
+    assert.equal(view.container.querySelectorAll('[data-testid="contract-review-supplement-card"]').length, 0);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
