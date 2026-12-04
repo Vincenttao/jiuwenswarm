@@ -229,6 +229,7 @@ def stage_chunk(session_id: str, actor: str, project: str, chunk: UploadChunk) -
                     if (offset != chunk.size or stream.read(len(chunk.data)) != chunk.data
                             or not _matches_digest(stream, chunk.digest)):
                         raise UploadConflict("Chunk conflicts with completed upload")
+                directory.sync()
             else:
                 offset, complete = _append(directory, partial, final, meta, chunk)
             ack = {"fileRef": chunk.digest, "offset": offset, "complete": complete}
