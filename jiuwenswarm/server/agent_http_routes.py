@@ -402,10 +402,17 @@ def _trusted_contract_review_source(request: Request, agent_request: AgentReques
     ))
 
 
-def _native_review_http_client(base_url: str):
+def _native_review_http_client():
+    from contextlib import asynccontextmanager
+
     import httpx
 
-    return httpx.AsyncClient(base_url=base_url, timeout=10, trust_env=False)
+    @asynccontextmanager
+    async def owned_client():
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+            yield client
+
+    return owned_client()
 
 
 async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
