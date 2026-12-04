@@ -1590,13 +1590,22 @@ async def _runtime_contract_review_supplement_decision(
             if receipt == 400:
                 return respond({"code": "INVALID_REQUEST"}, 400)
             if (not isinstance(receipt, dict) or receipt.get("submissionId") != decision.submission_id
-                    or receipt.get("usageDecision") != usage or not _text(receipt.get("bodyVersion"), 128)
-                    or type(receipt.get("runFrozen")) is not bool):
+                    or receipt.get("usageDecision") != usage):
                 return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-            return respond({
+            payload: dict[str, Any] = {
                 "messageId": command.message_id, "cardId": card_id, "submissionId": decision.submission_id,
-                "usageDecision": usage, "bodyVersion": receipt["bodyVersion"], "runFrozen": receipt["runFrozen"],
-            })
+                "usageDecision": usage,
+            }
+            if usage == "revision":
+                body_version, run_frozen = receipt.get("bodyVersion"), receipt.get("runFrozen")
+                if (
+                    not isinstance(body_version, str) or not re.fullmatch(r"V[1-9][0-9]{0,9}", body_version)
+                    or int(body_version[1:]) > _NATIVE_REVIEW_MAX_JAVA_INT or type(run_frozen) is not bool
+                ):
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                payload["bodyVersion"] = body_version
+                payload["runFrozen"] = run_frozen
+            return respond(payload)
     except PermissionError:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
     except (OSError, sqlite3.Error, ValueError, RecursionError):
