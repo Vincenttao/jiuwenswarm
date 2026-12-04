@@ -228,4 +228,12 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply, ca
       </article>
     );
   });
+  return (
+    <>
+      {requestCards}
+      {[...submitted.values()].filter((card) => (
+        canShowReceipt(card) && !cards.some(({ key }) => key === card.key)
+      )).map(renderReceipt)}
+    </>
+  );
 }
