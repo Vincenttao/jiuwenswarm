@@ -618,16 +618,25 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
   function renderEditAction(action: EditAction, specialty: string) {
     return (
       <Button
-        key={action === 'add' ? specialty : action}
+        key={`${action}-${specialty}`}
         size="sm"
         variant="quiet"
         disabled={Boolean(edit || pending)}
         data-testid={`contract-review-${action}-${specialty}`}
         onClick={() => beginEdit(action, specialty)}
       >
-        {t(`contractReview.edit.${action}`, { specialty: specialtyLabel(specialty) })}
+        {editLabel(action, specialty)}
       </Button>
     );
+  }
+
+  function renderEvidence(evidence: ClauseEvidence[]) {
+    return evidence.map(({ page, quote }, index) => (
+      <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
+        {page !== null && <p>{t('contractReview.page', { page })}</p>}
+        <p className="whitespace-pre-wrap">{quote}</p>
+      </blockquote>
+    ));
   }
 
   return (
@@ -664,25 +673,35 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
                     {specialtyLabel(member.specialty)}: {member.selectedExpert ?? t('contractReview.unassigned')}
                   </p>
                   {member.reason && <p className="whitespace-pre-wrap text-text-muted">{member.reason}</p>}
-                  {member.evidence.map(({ page, quote }, index) => (
-                    <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
-                      {page !== null && <p>{t('contractReview.page', { page })}</p>}
-                      <p className="whitespace-pre-wrap">{quote}</p>
-                    </blockquote>
-                  ))}
+                  {renderEvidence(member.evidence)}
                   {state.kind === 'open' && (member.candidates.length > 0 || !member.requiredByPolicy) && (
                     <div className="mt-1 flex flex-wrap gap-2">
-                      {member.candidates.length > 0 && renderEditAction('choose', member.specialty)}
+                      {member.candidates.length > 0 && renderEditAction(
+                        plan.pendingDecisions.has(member.specialty) ? 'add' : 'choose',
+                        member.specialty,
+                      )}
                       {!member.requiredByPolicy && renderEditAction('remove', member.specialty)}
                     </div>
                   )}
                 </li>
               ))}
+              {state.kind === 'open' && [...plan.pendingDecisions]
+                .filter(([specialty]) => !plan.members.some((member) => member.specialty === specialty))
+                .map(([specialty, evidence]) => (
+                  <li key={specialty}>
+                    <p className="font-medium">{specialtyLabel(specialty)}</p>
+                    {renderEvidence(evidence)}
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      {plan.additions.some((addition) => addition.specialty === specialty) && renderEditAction('add', specialty)}
+                      {renderEditAction('remove', specialty)}
+                    </div>
+                  </li>
+                ))}
             </ul>
           </div>
-          {state.kind === 'open' && plan.additions.length > 0 && (
+          {state.kind === 'open' && regularAdditions.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {plan.additions.map(({ specialty }) => renderEditAction('add', specialty))}
+              {regularAdditions.map(({ specialty }) => renderEditAction('add', specialty))}
             </div>
           )}
         </div>
@@ -695,9 +714,7 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
             void saveEdit();
           }}
         >
-          <p className="font-semibold">
-            {t(`contractReview.edit.${edit.action}`, { specialty: specialtyLabel(edit.specialty) })}
-          </p>
+          <p className="font-semibold">{editLabel(edit.action, edit.specialty)}</p>
           {edit.action !== 'remove' && (
             <label className="flex flex-col gap-1">
               {t('contractReview.edit.expert')}
