@@ -453,6 +453,27 @@ function Invoke-CodeSigning {
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $ProjectRoot
 
+# ── AC19–22 本地 Gateway wheel 覆盖参数校验（先于任何工具链动作）─────────────
+# 覆盖只用于「-Test + 全新打包后端」的本地验证：-FrontendOnly 没有后端，
+# -ReuseBackend 复用旧后端，两者都会让覆盖失去意义，因此直接拒绝。
+$GatewayWheelOverride = -not [string]::IsNullOrWhiteSpace($GatewayWheelPath)
+$GatewayWheelVenvPath = Join-Path $ProjectRoot ".venv-gateway-wheel-test"
+if ($GatewayWheelOverride) {
+    if (-not $Test -or $FrontendOnly -or $ReuseBackend) {
+        throw "-GatewayWheelPath requires -Test and a fresh backend."
+    }
+    $GatewayWheelItem = Get-Item -LiteralPath $GatewayWheelPath -ErrorAction SilentlyContinue
+    if (-not $GatewayWheelItem -or -not ($GatewayWheelItem -is [System.IO.FileInfo])) {
+        throw "-GatewayWheelPath must be an existing agent_gateway wheel file: $GatewayWheelPath"
+    }
+    $GatewayWheelFullPath = $GatewayWheelItem.FullName
+    $GatewayWheelFileName = [System.IO.Path]::GetFileName($GatewayWheelFullPath)
+    if (-not $GatewayWheelFileName.EndsWith(".whl", [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $GatewayWheelFileName.StartsWith("agent_gateway", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "-GatewayWheelPath must point to an agent_gateway *.whl file: $GatewayWheelFullPath"
+    }
+}
+
 # Keep the architecture override process-local, verify the value Python-backed
 # dependencies will observe, and let every packaging child process inherit it.
 $MachineOutput = & uv run --no-project --python 3.11 python -c "import platform; print(platform.machine())"
