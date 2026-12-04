@@ -183,6 +183,45 @@ class NativeSupplementRequest:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class NativeSupplementDecision(NativeSupplementRequest):
+    """The allowlisted identity of a supplement awaiting its owner's decision."""
+
+    submission_id: str
+    material_id: str
+    version: int
+
+    @classmethod
+    def parse(cls, value: object) -> NativeSupplementDecision | None:
+        """Validate one decision without retaining any provider-only fields."""
+        request = NativeSupplementRequest.parse(value)
+        if request is None or not isinstance(value, dict):
+            return None
+        submission_id, material_id, version = (value.get(key) for key in ("submissionId", "materialId", "version"))
+        if type(version) is not int or not 1 <= version <= 2_147_483_647:
+            return None
+        for text in (submission_id, material_id):
+            if not native_roster_text(text) or len(text.encode("utf-8")) > 256:
+                return None
+        if any(part in (".", "..") or any(char in part for char in "/\\%")
+               for part in (request.member_id, submission_id)):
+            return None
+        return cls(request.member_id, request.attempt, request.request_id, request.role,
+                   submission_id, material_id, version)
+
+    def entity_id(self, run_id: str) -> str:
+        """Identify the decision independently of the material and plan revisions."""
+        identity = _json((run_id, self.member_id, self.attempt, self.request_id, self.submission_id))
+        return "supplement-decision-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def card_payload(self, message_id: str, plan_id: str, plan_rev: int, run_id: str) -> dict[str, str | int]:
+        """Build the public decision card for the confirmed intake."""
+        payload = NativeSupplementRequest.card_payload(self, message_id, plan_id, plan_rev, run_id)
+        payload.update(type="supplement-decision", submissionId=self.submission_id,
+                       materialId=self.material_id, version=self.version)
+        return payload
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
