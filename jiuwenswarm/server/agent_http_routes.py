@@ -239,7 +239,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         ContractReviewCommandStore,
     )
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
-    from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+    from jiuwenswarm.server.runtime.session.contract_review_projection import read_review_snapshot_readonly
 
     def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
         return _native_review_response(agent_request, payload, status)
@@ -266,8 +266,8 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         if not S_ISREG(mode):
             raise OSError("Invalid contract review database path")
 
-        snapshot = ContractReviewProjectionStore(path).read_review_snapshot(
-            host_id=host_id, session_id=session_id, project_id=project_id,
+        snapshot = read_review_snapshot_readonly(
+            path, host_id=host_id, session_id=session_id, project_id=project_id,
         )
         high_sequence = snapshot["highSequence"]
         members, cards, tasks = snapshot["members"], snapshot["cards"], snapshot["tasks"]
