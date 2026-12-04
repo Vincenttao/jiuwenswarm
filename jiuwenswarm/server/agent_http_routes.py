@@ -366,10 +366,76 @@ async def _runtime_chat(app_services: AppServices, request: Request, req_method:
         sink=sink,
         is_stream=is_stream,
     )
+    if req_method == ReqMethod.CHAT_SEND and "contract_review" in body:
+        return await _runtime_contract_review(request, ctx.request, is_stream or bool(body.get("is_stream")))
     if is_stream:
         return _stream_response(ctx, http_chat.handle_http_chat)
     await invoke_unary(ctx, http_chat.handle_http_chat)
     return JSONResponse(_client_json(ctx.sink.body or {}), status_code=ctx.sink.status_code)
+
+
+async def _runtime_contract_review(
+    request: Request, agent_request: AgentRequest, is_stream: bool,
+) -> JSONResponse:
+    """Admit explicit reviews without invoking the ordinary chat runtime."""
+    import hmac
+    import os
+    import sqlite3
+
+    def fail(status: int, code: str, message: str) -> JSONResponse:
+        return JSONResponse(_client_json({
+            "request_id": agent_request.request_id,
+            "ok": False,
+            "payload": {"code": code, "message": message},
+        }), status_code=status)
+
+    token = os.environ.get("JIUWENSWARM_GATEWAY_INTERNAL_TOKEN", "")
+    supplied = request.headers.getlist("x-jiuwen-gateway-internal")
+    if not token.strip() or len(supplied) != 1 or not hmac.compare_digest(
+        supplied[0].encode("latin-1"), token.encode("utf-8"),
+    ) or not agent_request.user_id:
+        return fail(403, "FORBIDDEN", "Untrusted contract review source")
+
+    host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
+    if not host_id:
+        return fail(503, "CONTRACT_REVIEW_DISABLED", "Native contract review is not enabled")
+    if is_stream:
+        return fail(400, "UNSUPPORTED", "Streaming contract review submissions are unsupported")
+
+    from jiuwenswarm.common import utils
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import admit_native_chat
+    from jiuwenswarm.server.runtime.session.contract_review_commands import (
+        ContractReviewCommandStore,
+        SubmissionConflict,
+    )
+    from jiuwenswarm.server.runtime.session.session_metadata import get_session_metadata
+
+    def open_store() -> ContractReviewCommandStore:
+        return ContractReviewCommandStore(utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite")
+
+    try:
+        with bind_control_tenant(agent_request):
+            store = await asyncio.to_thread(open_store)
+            command = await admit_native_chat(
+                agent_request, store, host_id,
+                lambda session_id: get_session_metadata(session_id, cache_bust=True),
+            )
+    except PermissionError:
+        return fail(403, "FORBIDDEN", "Contract review source unavailable")
+    except SubmissionConflict:
+        return fail(409, "SUBMISSION_CONFLICT", "Submission key already binds different input")
+    except ValueError:
+        return fail(400, "INVALID_REQUEST", "Invalid contract review submission")
+    except (OSError, sqlite3.Error):
+        return fail(503, "CONTRACT_REVIEW_UNAVAILABLE", "Unable to record contract review submission")
+    if command is None:
+        return fail(400, "INVALID_REQUEST", "Invalid contract review submission")
+    return JSONResponse(_client_json({
+        "request_id": agent_request.request_id,
+        "ok": True,
+        "payload": {"messageId": command.message_id, "status": "accepted"},
+    }), status_code=202)
 
 
 def _stream_response(ctx: RequestContext, handler) -> StreamingResponse:
