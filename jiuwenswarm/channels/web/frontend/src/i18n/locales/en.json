@@ -24,8 +24,19 @@
     "accepted": "Review batch confirmed. Run ID: {{runId}}",
     "missingSpecialist": "The review plan is missing specialist assignments and cannot be confirmed.",
     "invalidPlan": "This review plan cannot be confirmed.",
-    "conflict": "The review plan has changed. Reopen this conversation to see the latest plan.",
+    "conflict": "The review plan has changed. Open the plan again to see the latest revision.",
     "error": "Could not complete the review request. Please try again.",
+    "edit": {
+      "choose": "Choose expert for {{specialty}}",
+      "remove": "Remove {{specialty}}",
+      "add": "Add {{specialty}}",
+      "expert": "Expert",
+      "selectExpert": "Select an expert",
+      "reason": "Reason for the change (required)",
+      "save": "Save change",
+      "cancel": "Cancel",
+      "error": "Could not save the change. Try saving again."
+    },
     "submission": {
       "chooseFiles": "Choose review PDFs",
       "fileHint": "Choose 1 to 8 PDFs (up to 32 MiB each) and enter your review instructions in the chat box.",
