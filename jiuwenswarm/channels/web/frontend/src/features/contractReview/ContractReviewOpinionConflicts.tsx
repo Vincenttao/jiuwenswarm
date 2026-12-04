@@ -247,7 +247,7 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
           staged !== null && !view.conflicts.some((conflict) => conflict.digest === staged.digest);
         if (moved || gone) {
           // A write already on its way keeps its own payload and receipt; the poll proves nothing.
-          if (busy.current) return;
+          if (busy.current || committed.current !== committedAtStart) return;
           invalidate();
           return;
         }
