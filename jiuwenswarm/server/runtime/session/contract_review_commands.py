@@ -96,6 +96,35 @@ def _project_intake_receipt(conn: sqlite3.Connection, row: sqlite3.Row, receipt:
     )
 
 
+def native_roster_text(value: object) -> bool:
+    """Check the string fields shared by the confirmation and public roster."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+def native_intake_binding(command: ContractReviewCommand) -> tuple[str, str, str, int] | None:
+    """Return the project, intake, plan and minimum revision of a ready receipt."""
+    receipt = command.receipt
+    if command.branch != "intake" or not isinstance(receipt, dict) or {"code", "error"} & receipt.keys():
+        return None
+    project = command.target.get("project") if isinstance(command.target, dict) else None
+    intake, plan, rev = receipt.get("intakeId"), receipt.get("planId"), receipt.get("rev")
+    if (not all(native_roster_text(value) for value in (project, intake, plan))
+            or type(rev) is not int or not 1 <= rev <= 2_147_483_647):
+        return None
+    return project, intake, plan, rev
+
+
+def native_roster_entity_id(run_id: str, member_id: str) -> str:
+    """Build a collision-free identifier within either the member or task kind."""
+    return _json((run_id, member_id))
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
@@ -125,8 +154,100 @@ class ContractReviewCommandStore:
                 CREATE INDEX IF NOT EXISTS idx_contract_review_pending
                 ON contract_review_commands(sequence) WHERE receipt IS NULL
             """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_contract_review_completed_intakes
+                ON contract_review_commands(host_id, sequence)
+                WHERE branch = 'intake' AND receipt IS NOT NULL
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS contract_review_confirmation_imports (
+                    message_id TEXT PRIMARY KEY NOT NULL REFERENCES contract_review_commands(message_id),
+                    run_id TEXT NOT NULL
+                )
+            """)
             init_review_projection_schema(conn)
             self._backfill_intake_receipt_projections(conn)
+
+    def read_recovery_page(
+        self, host_id: str, *, after: int, through: int | None,
+    ) -> tuple[list[tuple[int, ContractReviewCommand]], int]:
+        """Page unimported receipts through a fixed high-water mark for this sweep."""
+        uri = self.path.absolute().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            if through is None:
+                through = conn.execute("""
+                    SELECT COALESCE(MAX(sequence), 0) FROM contract_review_commands
+                    WHERE host_id = ? AND branch = 'intake' AND receipt IS NOT NULL
+                """, (host_id,)).fetchone()[0]
+            rows = conn.execute("""
+                SELECT c.* FROM contract_review_commands AS c
+                WHERE c.host_id = ? AND c.branch = 'intake' AND c.receipt IS NOT NULL
+                    AND c.sequence > ? AND c.sequence <= ?
+                    AND NOT EXISTS (
+                        SELECT 1 FROM contract_review_confirmation_imports AS i WHERE i.message_id = c.message_id
+                    )
+                ORDER BY c.sequence LIMIT 16
+            """, (host_id, after, through)).fetchall()
+            return [(row["sequence"], _record(row)) for row in rows], through
+
+    def import_native_confirmation(
+        self, command: ContractReviewCommand, run_id: str, members: list[dict[str, str]],
+    ) -> bool:
+        """Commit a verified roster and its application marker as one unit."""
+        binding = native_intake_binding(command)
+        if binding is None or not members:
+            raise ValueError("Missing native confirmation binding or roster")
+        project, _, plan_id, _ = binding
+        message_id = command.message_id
+        with self._transaction() as conn:
+            row = conn.execute("""
+                SELECT * FROM contract_review_commands WHERE message_id = ?
+            """, (message_id,)).fetchone()
+            if row is None or _record(row) != command or conn.execute("""
+                SELECT 1 FROM contract_review_confirmation_imports WHERE message_id = ?
+            """, (message_id,)).fetchone() is not None:
+                return False
+
+            for member in members:
+                member_id = member["memberId"]
+                payload = {
+                    "messageId": message_id, "planId": plan_id, "runId": run_id,
+                    "memberId": member_id, "specialty": member["specialty"], "expert": member["expert"],
+                }
+                for kind in ("member", "task"):
+                    event_payload = payload if kind == "member" else {**payload, "state": "PENDING_DISPATCH"}
+                    result = upsert_review_event_in_transaction(
+                        conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
+                        event_id=_json(("native:intake:confirmed", message_id, kind, run_id, member_id)),
+                        kind=kind, entity_id=native_roster_entity_id(run_id, member_id),
+                        version=1, payload=event_payload,
+                    )
+                    if result["status"] not in ("applied", "duplicate"):
+                        raise ValueError("Native confirmation conflicts with the current projection")
+            conn.execute("""
+                INSERT INTO contract_review_confirmation_imports (message_id, run_id) VALUES (?, ?)
+            """, (message_id, run_id))
+            return True
+
+    @staticmethod
+    def read_imported_runs(path: Path, *, host_id: str, actor_id: str, session_id: str) -> dict[str, str]:
+        """Read immutable confirmation provenance without initializing an older database."""
+        sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+        if any(candidate.is_symlink() for candidate in (path, *sidecars)) or not path.is_file():
+            return {}
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn, conn:
+            conn.execute("BEGIN")
+            if conn.execute("""
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contract_review_confirmation_imports'
+            """).fetchone() is None:
+                return {}
+            return dict(conn.execute("""
+                SELECT i.message_id, i.run_id FROM contract_review_commands AS c
+                JOIN contract_review_confirmation_imports AS i USING (message_id)
+                WHERE c.host_id = ? AND c.actor_id = ? AND c.session_id = ?
+            """, (host_id, actor_id, session_id)))
 
     @staticmethod
     def _backfill_intake_receipt_projections(conn: sqlite3.Connection) -> None:
