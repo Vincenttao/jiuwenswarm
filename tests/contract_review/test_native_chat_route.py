@@ -109,7 +109,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
                           side_effect=lambda session_id, **_: roles.get(session_id)), \
                     patch("jiuwenswarm.server.agent_http_routes._native_review_http_client",
-                          return_value=httpx.AsyncClient(transport=httpx.MockTransport(review_access)), create=True):
+                          return_value=httpx.AsyncClient(base_url="http://review.test",
+                                                        transport=httpx.MockTransport(review_access)), create=True):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                     no_token = {name: value for name, value in headers.items() if name != "x-jiuwen-gateway-internal"}
                     self.assertEqual(403, (await client.get(path, headers=no_token)).status_code)
