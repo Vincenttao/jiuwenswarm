@@ -37,10 +37,16 @@ class NativeIntakeRunnerTest(unittest.IsolatedAsyncioTestCase):
             async def receive(request):
                 nonlocal lost_response
                 self.assertEqual("Bearer signed-for-alice", request.headers["authorization"])
+                self.assertTrue(request.url.raw_path.startswith(b"/v1/projects/bridge/"))
+                self.assertEqual(b"", request.url.query)
                 body = await request.aread()
                 calls.append((request.method, request.url.raw_path, body))
                 if request.url.path.endswith("/intakes"):
-                    self.assertEqual(source.message_id, json.loads(body)["messageId"])
+                    registration = json.loads(body)
+                    self.assertEqual({
+                        "hostInstance": "desktop", "sessionId": "chat", "messageId": source.message_id,
+                        "instruction": "查第二期付款", "attachments": message["files"],
+                    }, registration)
                     return httpx.Response(201, json={"intakeId": "i1"})
                 if request.method == "PUT":
                     if body == b"pdf+draft":
