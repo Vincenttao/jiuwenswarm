@@ -117,19 +117,16 @@ async def _probe_native_contract_review_routes(dispatch_web_request: Any) -> Non
         # No verified identity and empty message metadata: dispatch must recognise
         # the native route and refuse it before any handler, model or MCP runs.
         outbound = SimpleNamespace(user_message=SimpleNamespace(metadata={}))
-        session = SimpleNamespace(session_id=request_id, user_id=None)
-        request = SimpleNamespace(method=method, request_id=request_id, params=params)
-        kwargs = _probe_dispatch_kwargs(
-            dispatch_web_request,
-            method=method,
-            outbound=outbound,
-            request_id=request_id,
-            params=params,
-            session=session,
-            request=request,
-        )
         try:
-            await dispatch_web_request(channel, **kwargs)
+            await dispatch_web_request(
+                channel,
+                method=method,
+                outbound=outbound,
+                request_id=request_id,
+                params=params,
+                session_id=request_id,
+                user_message=SimpleNamespace(metadata={}),
+            )
         except RuntimeError as exc:
             # A frozen Gateway that lost the route raises instead of refusing.
             raise RuntimeError(
