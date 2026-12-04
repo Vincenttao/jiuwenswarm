@@ -1174,6 +1174,13 @@ if ($DoSign) {
     Write-Host "Signature: not applied; this installer is for local testing only" -ForegroundColor Yellow
 }
 } finally {
+    if ($UvProjectEnvironmentOverridden) {
+        if ($null -eq $PreviousUvProjectEnvironment) {
+            Remove-Item Env:\UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
+        } else {
+            $env:UV_PROJECT_ENVIRONMENT = $PreviousUvProjectEnvironment
+        }
+    }
     if ($null -eq $PreviousProcessorArchitecture) {
         Remove-Item Env:\PROCESSOR_ARCHITECTURE -ErrorAction SilentlyContinue
     } else {
