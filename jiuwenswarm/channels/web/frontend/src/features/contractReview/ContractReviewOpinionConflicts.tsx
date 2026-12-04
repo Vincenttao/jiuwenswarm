@@ -121,15 +121,17 @@ function readConflicts(value: unknown, scope: ResolutionScope): ConflictsView | 
  * A resolution receipt must echo the exact scope, digest, decision and revision the client sent,
  * and may only advance the opinion to a later revision.
  */
-function readResolutionReceipt(value: unknown, scope: ResolutionScope, digest: string, expectedRevision: number) {
+function readResolutionReceipt(value: unknown, scope: ResolutionScope, choice: ConflictChoice,
+                               expectedRevision: number) {
   const receipt = record(value);
   if (!receipt || receipt.ok === false || receipt.success === false ||
       receipt.redacted === true || receipt.error != null) return undefined;
   const { messageId, runId, memberId, attempt, decision, revision } = receipt;
   if (messageId !== scope.messageId || runId !== scope.runId || memberId !== scope.memberId) return undefined;
-  if (attempt !== scope.attempt || receipt.digest !== digest || decision !== 'adopt') return undefined;
+  if (attempt !== scope.attempt || receipt.digest !== choice.digest || decision !== choice.decision) return undefined;
   if (receipt.expectedRevision !== expectedRevision) return undefined;
-  return positiveInt32(revision) && revision > expectedRevision ? { revision } : undefined;
+  // Adopting advances the opinion and restoring keeps it, so a receipt may only move forward.
+  return positiveInt32(revision) && revision >= expectedRevision ? { revision } : undefined;
 }
 
 export function ContractReviewOpinionConflicts({ sessionId, expert, request }: {
