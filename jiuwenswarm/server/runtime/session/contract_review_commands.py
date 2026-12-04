@@ -16,6 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from jiuwenswarm.server.runtime.session.contract_review_projection import (
+    init_review_projection_schema,
+    upsert_review_event_in_transaction,
+)
+
 
 class SubmissionConflict(RuntimeError):
     """A scoped submission key was reused with different input."""
@@ -50,6 +55,47 @@ def _record(row: sqlite3.Row) -> ContractReviewCommand:
     return ContractReviewCommand(**fields)
 
 
+def _project_intake_receipt(conn: sqlite3.Connection, row: sqlite3.Row, receipt: dict[str, Any]) -> None:
+    if not isinstance(receipt, dict) or "error" in receipt:
+        return
+    intake_id, plan_id, rev = receipt.get("intakeId"), receipt.get("planId"), receipt.get("rev")
+    if type(rev) is not int or rev <= 0:
+        return
+    target = json.loads(row["target"])
+    project_id = target.get("project") if isinstance(target, dict) else None
+    host_id, session_id = row["host_id"], row["session_id"]
+    if not all(isinstance(value, str) and value.strip()
+               for value in (intake_id, plan_id, project_id, host_id, session_id)):
+        return
+
+    # Encode route and scope as separate components so delimiters in IDs cannot alias keys.
+    event_scope = ("native:intake:complete", host_id, session_id, project_id)
+    coordinator_id = "review-coordinator"
+    upsert_review_event_in_transaction(
+        conn,
+        host_id=host_id,
+        session_id=session_id,
+        project_id=project_id,
+        event_id=_json((*event_scope, "member", coordinator_id)),
+        kind="member",
+        entity_id=coordinator_id,
+        version=1,
+        payload={"displayName": "Agent-Hub · 会审协调员"},
+    )
+    # Each intake revision starts a distinct card, not a new version of an older card.
+    upsert_review_event_in_transaction(
+        conn,
+        host_id=host_id,
+        session_id=session_id,
+        project_id=project_id,
+        event_id=_json((*event_scope, "card", intake_id, rev)),
+        kind="card",
+        entity_id=f"{intake_id}:plan:{rev}",
+        version=1,
+        payload={"messageId": row["message_id"], "intakeId": intake_id, "planId": plan_id, "rev": rev},
+    )
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
@@ -79,6 +125,7 @@ class ContractReviewCommandStore:
                 CREATE INDEX IF NOT EXISTS idx_contract_review_pending
                 ON contract_review_commands(sequence) WHERE receipt IS NULL
             """)
+            init_review_projection_schema(conn)
 
     @staticmethod
     def read_scoped(
@@ -100,6 +147,7 @@ class ContractReviewCommandStore:
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self.path, timeout=30.0)) as conn, conn:
             conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA synchronous=FULL")
             conn.execute("BEGIN IMMEDIATE")
             yield conn
@@ -172,7 +220,7 @@ class ContractReviewCommandStore:
     def complete(
         self, message_id: str, lease_token: str, receipt: dict[str, Any], *, now: float,
     ) -> bool:
-        """Persist a final receipt only for the current, unexpired claimant."""
+        """Acknowledge the current claimant and project eligible intake receipts atomically."""
         if not math.isfinite(now):
             raise ValueError("Completion time must be finite")
         with self._transaction() as conn:
@@ -181,4 +229,12 @@ class ContractReviewCommandStore:
                 SET receipt = ?, lease_token = NULL, lease_until = NULL
                 WHERE message_id = ? AND receipt IS NULL AND lease_token = ? AND lease_until > ?
             """, (_json(receipt), message_id, lease_token, now))
-            return cursor.rowcount == 1
+            if cursor.rowcount != 1:
+                return False
+            row = conn.execute("""
+                SELECT message_id, host_id, session_id, target FROM contract_review_commands
+                WHERE message_id = ? AND branch = 'intake'
+            """, (message_id,)).fetchone()
+            if row is not None:
+                _project_intake_receipt(conn, row, receipt)
+            return True
