@@ -394,6 +394,91 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                             self.assertNotIn("private", refreshed.text)
                         self.assertEqual(["POST", "GET", "POST", "GET"], calls)
 
+    async def test_native_conflict_read_and_decision_are_bound_to_the_original_run_and_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            command = store.submit("desktop", "alice", "original", "first", "intake",
+                                   {"content": "核对付款", "files": []}, {"project": "bridge"})
+            plan = {"intakeId": "i1", "planId": "P1", "rev": 1, "digest": "a" * 64, "instruction": "核对付款",
+                    "members": [{"specialty": "legal", "selectedExpert": "legal-1"}], "additions": []}
+            claimed = store.claim(now=10, lease_seconds=5)
+            self.assertTrue(store.complete(command.message_id, claimed.lease_token, plan, now=11))
+            plan.update(project="bridge", runId="run-1", confirmation={
+                "runId": "run-1", "hostInstance": "desktop", "sessionId": "original",
+                "messageId": command.message_id,
+                "members": [{"memberId": "legal-1", "specialty": "legal", "expert": "legal-1"}],
+            })
+            proof = {"runId": "run-1", "memberId": "legal-1", "attempt": 1}
+            digest = "c" * 64
+            decision = {"expectedRevision": 2, "digest": digest, "decision": "adopt",
+                        "reason": "补充付款记录"}
+            opinion = {"member": "legal-1", "expert": "legal-1", "attempt": 1, "revision": 2,
+                       "opinion": {"findings": [{"item": "付款条件", "result": "待核对",
+                                                "basis": {"materialId": "C1", "version": "V1",
+                                                          "page": 1, "quote": "付款依据"}}]}}
+            mutations = []
+
+            def review_api(request):
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                if request.url.path == "/v1/projects/bridge/plans/P1":
+                    return httpx.Response(200, json=plan)
+                self.assertEqual("/v1/projects/bridge/runs/run-1/members/legal-1/attempts/1/opinion-conflicts/native",
+                                 request.url.path)
+                self.assertEqual({"hostInstance": "desktop", "sessionId": "original",
+                                  "messageId": command.message_id}, dict(request.url.params))
+                if request.method == "GET":
+                    return httpx.Response(200, json=dict(proof, currentRevision=2, accepted=opinion,
+                        conflicts=[dict(opinion, digest=digest, secret="private write detail")]))
+                self.assertEqual("POST", request.method)
+                payload = json.loads(request.content)
+                mutations.append(payload)
+                if payload == decision:
+                    return httpx.Response(200, json=dict(proof, expectedRevision=2, digest=digest,
+                                                          decision="adopt", revision=3, secret="private"))
+                return httpx.Response(409, json={"code": "REVISION_STALE", "detail": "private stale detail"})
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            path = f"/api/v1/contract-review/commands/{command.message_id}/opinion-conflicts"
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(review_api)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                              return_value={"user_id": "alice", "project_id": "bridge"}), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        copied = dict(headers, **{"x-session-id": "different"})
+                        self.assertEqual(404, (await client.get(path, params=proof, headers=copied)).status_code)
+                        self.assertEqual(404, (await client.post(path, headers=copied,
+                                                                json=dict(proof, **decision))).status_code)
+                        self.assertEqual(404, (await client.post(path, headers=headers,
+                            json=dict(proof, **decision, memberId="other"))).status_code)
+                        self.assertEqual(400, (await client.post(path, headers=headers,
+                            json=dict(proof, **decision, attempt=True))).status_code)
+                        self.assertEqual([], mutations)
+
+                        read = await client.get(path, params=proof, headers=headers)
+                        self.assertEqual(200, read.status_code, read.text)
+                        self.assertEqual(command.message_id, read.json()["data"]["messageId"])
+                        self.assertEqual(digest, read.json()["data"]["view"]["conflicts"][0]["digest"])
+                        self.assertNotIn("private", read.text)
+                        accepted = await client.post(path, headers=headers, json=dict(proof, **decision))
+                        self.assertEqual(200, accepted.status_code, accepted.text)
+                        self.assertEqual(3, accepted.json()["data"]["revision"])
+                        self.assertEqual("no-store", accepted.headers["cache-control"])
+                        self.assertNotIn("private", accepted.text)
+                        stale = await client.post(path, headers=headers,
+                            json=dict(proof, **{**decision, "expectedRevision": 1}))
+                        self.assertEqual(409, stale.status_code)
+                        self.assertEqual("REVISION_STALE", stale.json()["error"]["code"])
+                        self.assertNotIn("private", stale.text)
+
     async def test_only_the_originating_session_can_confirm_a_plan_and_replay_the_java_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
