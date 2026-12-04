@@ -834,11 +834,11 @@ async def _request_native_review_plan(
         confirmation = {"rev": rev, "digest": digest}
     elif rev is not None:
         path += f"/revisions/{quote(str(rev), safe='')}"
-    return await _request_native_review_api(command, path, confirmation=confirmation, edit=edit)
+    return await _request_native_review_api(command, path, post_body=confirmation, edit=edit)
 
 
 async def _request_native_review_api(
-    command: Any, path: str, *, confirmation: dict[str, Any] | None = None, edit: bytes | None = None,
+    command: Any, path: str, *, post_body: dict[str, Any] | None = None, edit: bytes | None = None,
 ):
     import os
     from contextlib import nullcontext
