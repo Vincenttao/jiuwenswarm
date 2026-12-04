@@ -230,6 +230,15 @@ def build_http_app(app_services: AppServices) -> FastAPI:
         )
         return await _runtime_contract_review_receipt(request, ctx.request, message_id)
 
+    @app.get(f"{API_PREFIX}/contract-review/commands/{{message_id}}/plan")
+    @app.patch(f"{API_PREFIX}/contract-review/commands/{{message_id}}/plan")
+    async def contract_review_plan(request: Request, message_id: str) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_plan(request, ctx.request, message_id)
+
     @app.post(f"{API_PREFIX}/contract-review/commands/{{message_id}}/confirm")
     async def contract_review_confirm(request: Request, message_id: str) -> JSONResponse:
         ctx = _context_from_runtime(
