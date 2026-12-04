@@ -122,7 +122,7 @@ async def admit_native_chat(
     submission_key, content = review.get("submissionKey"), params.get("query")
     if not _token(submission_key) or not _text(content, _MAX_CONTENT):
         raise ValueError("Invalid contract review submission key or content")
-    from jiuwenswarm.server.runtime.session import contract_review_upload
+    from jiuwenswarm.server.runtime.attachments import contract_review_upload
 
     files = _attachments(review.get("files"))
     message = {"content": content, "files": files}
