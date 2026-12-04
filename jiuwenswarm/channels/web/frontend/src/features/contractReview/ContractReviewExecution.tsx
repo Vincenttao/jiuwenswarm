@@ -294,8 +294,13 @@ function StepTrace({ scope, request, onDenied }: ExecutionActions & { scope: Att
         </div>
       )}
       {selected && selectedEvent && (
-        <StepDetail key={`${selected.seq}:${selected.revision}:${selectedEvent.redacted}`} scope={scope}
-          seq={selected.seq} listRedacted={selectedEvent.redacted} request={request} onDenied={onDenied} />
+        <StepDetail
+          key={JSON.stringify([
+            scope.session_id, scope.messageId, scope.runId, scope.memberId, scope.attempt,
+            selected.seq, selected.revision, selectedEvent.redacted,
+          ])}
+          scope={scope} seq={selected.seq} listRedacted={selectedEvent.redacted} request={request} onDenied={onDenied}
+        />
       )}
     </div>
   );
