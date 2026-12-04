@@ -359,6 +359,8 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
                           {t(`${copy}.digest`, { digest: conflict.digest })}
                         </p>
                         <ReviewFindings findings={conflict.findings} />
+                        {/* Selecting is per conflict: the first keeps the stable action id, the
+                            rest carry their digest so every signed conflict stays addressable. */}
                         <Button
                           size="sm"
                           variant="quiet"
