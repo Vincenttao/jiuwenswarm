@@ -231,7 +231,7 @@ test('native supplement selects a reply card, stages one PDF, and sends only its
   const assignments = identities.map((scope) => ({ ...scope, specialty: 'finance', expert: 'finance-v1' }));
   const members = assignments.map((payload) => ({ kind: 'member',
     entity_id: JSON.stringify([payload.runId, payload.memberId]), payload }));
-  const tasks = assignments.map((payload) => ({ kind: 'task', payload: { ...payload, state: 'PENDING_DISPATCH' } }));
+  const tasks = members.map((member) => ({ ...member, kind: 'task', payload: { ...member.payload, state: 'PENDING_DISPATCH' } }));
   const requests = identities.map((identity, index) => ({
     kind: 'card', entity_id: index ? b : a, version: 1, sequence: index + 8,
     payload: { type: 'supplement-request', ...identity, planRev: 2, attempt: 1,
