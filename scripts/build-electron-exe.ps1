@@ -1139,6 +1139,10 @@ $IsccArguments = @(
     "/DBackendExecutableName=$BuildExecutableNameWindows",
     "/DBuildSetupBaseName=$BuildSetupBaseName"
 )
+if ($GatewayWheelOverride) {
+    # 覆盖构建的输出目录与源目录随相对子目录切换，仍落在既有项目根之下。
+    $IsccArguments += "/DElectronDistSubdir=$ElectronDistSubdir"
+}
 if ($FrontendOnly) { $IsccArguments += "/DELECTRON_FRONTEND_ONLY" }
 elseif ($Test) { $IsccArguments += "/DELECTRON_TEST_BUILD" }
 if ($DoSign) {
