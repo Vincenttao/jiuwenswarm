@@ -332,26 +332,26 @@ class ContractReviewCommandStore:
                         "runId": run_id, "revision": revision, "digest": digest,
                     },
                 )
-            if supplement_requests:
+            if supplements:
                 roster = {member["memberId"]: member for member in members}
                 scope = (command.host_id, command.session_id, project)
-                for request in supplement_requests:
-                    member = roster.get(request.member_id)
+                for supplement in supplements:
+                    member = roster.get(supplement.member_id)
                     if member is None or conn.execute("""
                         SELECT 1 FROM contract_review_events
                         WHERE host_id = ? AND session_id = ? AND project_id = ? AND event_id = ?
                             AND kind = 'member' AND status IN ('applied', 'duplicate') AND payload = ?
                     """, (
-                        *scope, _native_roster_event_id(message_id, "member", run_id, request.member_id),
+                        *scope, _native_roster_event_id(message_id, "member", run_id, supplement.member_id),
                         _json(_native_roster_payload(message_id, plan_id, run_id, member)),
                     )).fetchone() is None:
                         continue
-                    entity_id = request.entity_id(run_id)
+                    entity_id = supplement.entity_id(run_id)
                     upsert_review_event_in_transaction(
                         conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
                         event_id=_json(("native:intake:confirmed", message_id, "card", entity_id)),
                         kind="card", entity_id=entity_id, version=1,
-                        payload=request.card_payload(message_id, plan_id, plan_rev, run_id),
+                        payload=supplement.card_payload(message_id, plan_id, plan_rev, run_id),
                     )
             return imported is None
 
