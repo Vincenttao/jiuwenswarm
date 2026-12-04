@@ -25,6 +25,8 @@ class NativeChatSourceTest(unittest.IsolatedAsyncioTestCase):
                 "files": [
                     {"fileRef": "pdf-1", "filename": "合同.pdf", "role": "contract"},
                     {"fileRef": "pdf-2", "filename": "计量.pdf", "role": "bill-of-quantities"},
+                    {"fileRef": "pdf-3", "filename": "计划.pdf", "role": "schedule"},
+                    {"fileRef": "pdf-4", "filename": "图纸.pdf", "role": "drawing"},
                 ],
             }
             request.user_id = "another"
