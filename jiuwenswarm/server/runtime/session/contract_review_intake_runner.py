@@ -100,10 +100,10 @@ class NativeIntakeRunner:
         started = time.monotonic()
         if now is None:
             now = time.time()
-        command = (
-            self._store.claim(now=now, lease_seconds=lease_seconds, branch="intake")
-            if host_id is None else self._claim_for_host(host_id, now, lease_seconds)
-        )
+        if host_id is None:
+            command = self._store.claim(now=now, lease_seconds=lease_seconds, branch="intake")
+        else:
+            command = await asyncio.to_thread(self._claim_for_host, host_id, now, lease_seconds)
         if command is None:
             return False
         try:
