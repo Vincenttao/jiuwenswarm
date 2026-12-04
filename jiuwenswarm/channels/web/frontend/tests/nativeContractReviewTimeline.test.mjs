@@ -278,6 +278,66 @@ test('the member drawer opens the accepted opinion while another expert still ne
   } finally { await view.close(); }
 });
 
+test('the native drawer retries only the eligible failed attempt and recovers a lost reply', async () => {
+  const assignment = { messageId, planId: 'p1', runId: 'run-1', specialty: 'legal', expert: 'legal-v1', memberId: 'legal-1' };
+  const member = { kind: 'member', entity_id: JSON.stringify(['run-1', 'legal-1']), payload: assignment };
+  let activity = { attempt: 1, operations: [], memberState: 'DELIVERY_FAILED', retryable: false,
+    opinion: { state: 'REJECTED', revision: 1, reasonCode: 'CITATION_REJECTED' } };
+  const calls = [];
+  let first = true;
+  let resolveReceipt;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (params.session_id !== 'original') return empty;
+      return { ...snapshot, highSequence: 4, members: [coordinator, member], tasks: [
+        { ...member, kind: 'task', payload: { ...assignment, activity, state: 'PENDING_DISPATCH' } },
+      ] };
+    }
+    assert.equal(method, 'contract_review.retry');
+    calls.push(params);
+    if (first) {
+      first = false;
+      throw new Error('private upstream response was lost');
+    }
+    return new Promise((resolve) => { resolveReceipt = resolve; });
+  }, true);
+  const row = () => [...view.container.querySelectorAll('[data-testid="team-area-member-item"]')]
+    .find((button) => button.dataset.variant === 'run-1:legal-1');
+  const element = (id) => view.container.querySelector(`[data-testid="${id}"]`);
+  try {
+    await view.render('original');
+    await act(async () => row().click());
+    assert.match(view.container.textContent, /页码|引用/);
+    assert.equal(element('contract-review-open-retry'), null);
+    activity = { ...activity, retryable: true };
+    await waitForNativeReview(() => element('contract-review-open-retry'), 125);
+    await view.click('contract-review-open-retry');
+    assert.equal(element('contract-review-confirm-retry').disabled, true);
+    const reason = element('contract-review-retry-reason');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reason, '复核正确的计量页');
+      reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await view.click('contract-review-confirm-retry');
+    assert.equal(calls.length, 1);
+    assert.doesNotMatch(view.container.textContent, /private upstream/);
+    await view.click('contract-review-confirm-retry');
+    assert.equal(element('contract-review-confirm-retry').disabled, true);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1',
+      attempt: 1, reason: '复核正确的计量页' });
+    assert.deepEqual(calls[0], calls[1]);
+    await act(async () => resolveReceipt({ messageId, runId: 'run-1', memberId: 'legal-1', priorAttempt: 1, attempt: 2 }));
+    assert.match(element('contract-review-retry-receipt').textContent, /2/);
+    assert.doesNotMatch(element('contract-review-retry-receipt').textContent, /已受理/);
+    assert.ok(!element('contract-review-confirm-retry') || element('contract-review-confirm-retry').disabled);
+    activity = { attempt: 2, operations: [], memberState: 'PENDING_DISPATCH' };
+    await waitForNativeReview(() => !element('contract-review-open-retry'), 125);
+    await view.render('elsewhere');
+    assert.equal(element('contract-review-retry-receipt'), null);
+  } finally { await view.close(); }
+});
+
 test('native supplement selects a reply card, stages one PDF, and sends only its opaque target', async () => {
   const a = 'supplement-' + 'a'.repeat(64);
   const b = 'supplement-' + 'b'.repeat(64);
