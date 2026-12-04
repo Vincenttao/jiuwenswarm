@@ -307,7 +307,7 @@ test('the native drawer retries only the eligible failed attempt and recovers a 
   try {
     await view.render('original');
     await act(async () => row().click());
-    assert.match(view.container.textContent, /页码|引用/);
+    assert.match(view.container.textContent, /引文/);
     assert.equal(element('contract-review-open-retry'), null);
     activity = { ...activity, retryable: true };
     await waitForNativeReview(() => element('contract-review-open-retry'), 125);
