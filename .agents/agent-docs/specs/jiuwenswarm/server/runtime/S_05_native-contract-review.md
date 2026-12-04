@@ -38,6 +38,7 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.graph` | `GET /api/v1/contract-review/commands/{messageId}/execution/graph` | 以 `runId` 打开原会话的确认批次，返回合同版本、成员、报告节点和实际依赖边。 |
 | `contract_review.attempts` | `GET /api/v1/contract-review/commands/{messageId}/execution/attempts` | 以 `runId` 和 `memberId` 查询成员的活动尝试和已采集尝试。 |
 | `contract_review.steps` 与 `contract_review.step` | `GET /api/v1/contract-review/commands/{messageId}/execution/{steps 或 step}` | 按同一批次、成员和尝试读取已验证步骤前缀。列表可用 `after` 分页，详情按 `seq` 读取和重查授权。 |
+| `contract_review.evidence` | `GET /api/v1/contract-review/commands/{messageId}/execution/evidence` | 按原会话、批次、成员、尝试、步骤序号及准确的 `ref` 查询引用页，返回材料标识、版本、页码与该页文本。 |
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
 
@@ -63,7 +64,9 @@ Java 在确认事务内记录来源会话和批次。宿主后台从同一事务
 
 从协调员批次或专家详情打开执行 Graph，选择成员后可查看当前和历史尝试的步骤。Graph 和轨迹请求由宿主验证原消息的确认记录及实际成员，再使用当前登录主体读取 Java 数据。每次步骤详情查询都重查材料访问权。已撤销授权的步骤仅返回脱敏信息。采集冲突缩短连续前缀后，详情也仅能读取前缀中的序号。
 
-报告发布、轨迹中的原页打开动作和增量订阅待接入。
+步骤中的明确页引用可以打开原页文本预览。宿主验证原会话和批次归属。Java 在同一读快照里核对连续前缀、步骤中记录的原始引用和当前的材料授权，再读取准确的材料页。轮询得到拒绝、步骤脱敏或切换引用后，客户端清除先前展示的文本。
+
+报告发布和增量订阅待接入。
 
 ## 验证入口
 
