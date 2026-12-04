@@ -10,7 +10,9 @@ modules:
 files:
   - jiuwenswarm/server/agent_http_routes.py
   - jiuwenswarm/server/runtime/session/contract_review_commands.py
+  - jiuwenswarm/server/runtime/session/contract_review_projection.py
   - tests/contract_review/test_native_chat_route.py
+  - tests/contract_review/test_native_review_projection.py
 ---
 
 # WorkSwarm 原会话合同会审接口
@@ -26,8 +28,11 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `chat.send` | `POST /api/v1/chat/completions` | 显式 `contract_review` 携带提交键和附件引用。宿主返回 `messageId` 和接收状态，同键同内容复用已有委托。普通聊天沿用常规路径。 |
 | `contract_review.status` | `GET /api/v1/contract-review/commands/{messageId}` | 原会话用稳定消息 ID 读取 `pending`、`failed` 或 `plan_ready`。扫描件无正文时可返回页码，计划回执通过当前 Java 项目授权后返回。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
+| `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`members`、`cards`、`tasks`。现阶段 `tasks` 为空。查看计划正文仍走计划查询。 |
 
-读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态和确认响应禁用缓存，错误只保留供调用方处理的公开字段。
+读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
+
+宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。批次、专业成员任务和对外增量订阅待接入。
 
 ## 验证入口
 
