@@ -10,8 +10,11 @@ modules:
 files:
   - jiuwenswarm/server/agent_http_routes.py
   - jiuwenswarm/server/runtime/session/contract_review_commands.py
+  - jiuwenswarm/server/runtime/session/contract_review_confirmation.py
+  - jiuwenswarm/server/runtime/session/contract_review_consumer.py
   - jiuwenswarm/server/runtime/session/contract_review_projection.py
   - tests/contract_review/test_native_chat_route.py
+  - tests/contract_review/test_native_chat_consumer.py
   - tests/contract_review/test_native_review_projection.py
 ---
 
@@ -31,11 +34,11 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.plan` | `GET /api/v1/contract-review/commands/{messageId}/plan` | 读取原委托绑定的最新计划。Java 检查原委托用户及当前项目权限。计划包含候选资格、可增补的专业及已确认的批次 ID。 |
 | `contract_review.revise` | `PATCH /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId`、`rev`、`action`、`specialty`、`reason` 及动作要求的 `expert`。Java 在保存时比对修订号。成功后返回当前计划。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
-| `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`members`、`cards`、`tasks`。现阶段 `tasks` 为空。查看计划正文仍走计划查询。 |
+| `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`members`、`cards`、`tasks`。确认后包含原会话的专业成员和待派单任务。查看计划正文仍走计划查询。 |
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
 
-宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。批次、专业成员任务和对外增量订阅待接入。
+宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。对外增量订阅待接入。
 
 ## 原生聊天委托
 
@@ -45,7 +48,13 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 
 ## 原生聊天计划卡
 
-普通聊天在 WebSocket 传输模式下读取来源会话的快照。用户展开卡片后，界面展示 Java 持久化的最新计划、原始审查重点、专家分工和已有条款依据。用户可以从有资格的候选人中更换或补充专家，也可以填写理由移除可选专业。有待确认的条款专业需要明确纳入或排除，卡片保留相应的条款依据。Java 负责必审规则和并发检查。确认使用界面实际展示的修订及摘要。版本冲突撤下旧操作，用户可以重新打开计划。确认回执显示批次 ID，重新打开已确认计划时恢复该批次 ID。切换会话或断线时清除当前展示，重连后重新校验权限。确认后批次的原生成员回传及执行详情待接入。
+普通聊天在 WebSocket 传输模式下读取来源会话的快照。用户展开卡片后，界面展示 Java 持久化的最新计划、原始审查重点、专家分工和已有条款依据。用户可以从有资格的候选人中更换或补充专家，也可以填写理由移除可选专业。有待确认的条款专业需要明确纳入或排除，卡片保留相应的条款依据。Java 负责必审规则和并发检查。确认使用界面实际展示的修订及摘要。版本冲突撤下旧操作，用户可以重新打开计划。确认回执显示批次 ID，重新打开已确认计划时恢复该批次 ID。切换会话或断线时清除当前展示，重连后重新校验权限。
+
+## 确认后的专家名单
+
+Java 在确认事务内记录来源会话和批次。宿主后台从同一事务提交的记录读取实际专家名单，核对项目、宿主、会话、消息、委托、计划及修订，再将成员、任务及恢复标记一并写入 SQLite。未确认的计划没有专家任务。确认响应丢失后仍可恢复。重放和宿主重启不会重复登记。快照仍以只读方式提供数据，并重新校验当前权限。
+
+原会话右侧成员区可打开 Agent-Hub 会审协调员及各批次的专家。相同专业在不同批次分别显示。当前初始任务状态为「待派单」。客户端更新会话快照后刷新名单，切换或断线时清除旧展示。实际受理、验收详情和执行 Graph 待接入。
 
 ## 验证入口
 
