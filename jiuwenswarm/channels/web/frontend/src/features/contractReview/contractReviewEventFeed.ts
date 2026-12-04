@@ -270,7 +270,9 @@ export function startContractReviewFeed(options: FeedOptions): ContractReviewFee
     }
     cursor = outcome.nextSequence;
     repair = false;
-    options.applied(feedSnapshot(viewTag, outcome.highSequence, entities));
+    // Persist the applied cursor, not the server head: a restart from this snapshot must not skip
+    // events the server already published but this subscription never received.
+    options.applied(feedSnapshot(viewTag, cursor, entities));
     // Progress keeps draining; an empty immediate reply waits so it cannot become a busy loop.
     schedule(outcome.nextSequence > outcome.after ? 0 : idleDelayMs);
   }
