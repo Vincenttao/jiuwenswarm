@@ -1323,8 +1323,11 @@ async def _runtime_contract_review_execution(
 
 _NATIVE_REVIEW_RETRY_FIELDS = frozenset({"runId", "memberId", "attempt", "reason"})
 # Only these Java conflict codes may reach the caller. Raw provider errors are never copied.
+# Java answers a retry on an advanced run and a revoked expert grant with 409 on this route,
+# so both join the existing refusals; every other code still collapses to RETRY_CONFLICT.
 _NATIVE_REVIEW_RETRY_CONFLICT_CODES = frozenset({
     "RETRY_CONFLICT", "ATTEMPT_STALE", "MEMBER_NOT_RETRYABLE", "ADMISSION_UNCERTAIN", "RUN_FROZEN",
+    "RUN_NOT_RETRYABLE", "EXPERT_GRANT_REVOKED",
 })
 _NATIVE_REVIEW_RETRY_REVOKED_CODES = frozenset({"EXPERT_GRANT_REVOKED"})
 _NATIVE_REVIEW_RETRY_MAX_BODY_BYTES = 64 * 1024
