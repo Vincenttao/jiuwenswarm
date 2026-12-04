@@ -126,6 +126,34 @@ class ContractReviewCommandStore:
                 ON contract_review_commands(sequence) WHERE receipt IS NULL
             """)
             init_review_projection_schema(conn)
+            self._backfill_intake_receipt_projections(conn)
+
+    @staticmethod
+    def _backfill_intake_receipt_projections(conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS contract_review_command_migrations (
+                name TEXT PRIMARY KEY NOT NULL
+            )
+        """)
+        migration = ("intake_receipt_projection_v1",)
+        if conn.execute("""
+            SELECT 1 FROM contract_review_command_migrations WHERE name = ?
+        """, migration).fetchone() is not None:
+            return
+
+        rows = conn.execute("""
+            SELECT message_id, host_id, session_id, target, receipt
+            FROM contract_review_commands
+            WHERE branch = 'intake' AND receipt IS NOT NULL
+            ORDER BY sequence
+        """)
+        for row in rows:
+            _project_intake_receipt(conn, row, json.loads(row["receipt"]))
+
+        # Commit the marker together with the projections so a failed backfill can retry.
+        conn.execute("""
+            INSERT INTO contract_review_command_migrations (name) VALUES (?)
+        """, migration)
 
     @staticmethod
     def read_scoped(
