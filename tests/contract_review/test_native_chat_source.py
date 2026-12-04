@@ -22,7 +22,10 @@ class NativeChatSourceTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await admit_native_chat(request, store, "desktop", lambda _: metadata))
             request.params["contract_review"] = {
                 "submissionKey": "send-1",
-                "files": [{"fileRef": "pdf-1", "filename": "合同.pdf", "role": "contract"}],
+                "files": [
+                    {"fileRef": "pdf-1", "filename": "合同.pdf", "role": "contract"},
+                    {"fileRef": "pdf-2", "filename": "计量.pdf", "role": "bill-of-quantities"},
+                ],
             }
             request.user_id = "another"
             with self.assertRaises(PermissionError):
