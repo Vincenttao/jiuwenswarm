@@ -6,6 +6,8 @@
 #   前端测试: .\scripts\build-electron-exe.ps1 -Test -FrontendOnly
 #   仅目录包: .\scripts\build-electron-exe.ps1 -NoSign -SkipInstaller
 #   复用后端: .\scripts\build-electron-exe.ps1 -NoSign -SkipInstaller -ReuseBackend
+#   本地测试覆盖 Gateway wheel（需 -Test 且重新打包后端）:
+#       .\scripts\build-electron-exe.ps1 -Test -GatewayWheelPath .\dist\agent_gateway-x.y.z-py3-none-any.whl
 #
 # 打包流程:
 # 1. 安装 Python 依赖 (uv sync --extra dev --extra cua) [跳过: FrontendOnly]
