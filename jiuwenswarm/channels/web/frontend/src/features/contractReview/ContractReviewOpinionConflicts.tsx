@@ -1,0 +1,433 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/ui/Button/Button';
+import { Textarea } from '../../components/ui/Textarea/Textarea';
+import type { ExecutionRequest } from './contractReviewExecutionModel';
+import type { ContractReviewRosterExpert } from './contractReviewRoster';
+import { accessDenied, readOpinion, redacted, ReviewFindings } from './ContractReviewReport';
+
+const copy = 'contractReview.conflicts';
+// The server derives the idempotency key from the review scope and digest; the client never sends one.
+const maxReasonLength = 4096;
+const digestPattern = /^[0-9a-f]{64}$/;
+
+const staleCodes = new Set([
+  'CONFLICT', 'REVISION_CONFLICT', 'OPINION_CONFLICT', 'RESOLUTION_CONFLICT', 'ATTEMPT_CONFLICT',
+  'ATTEMPT_STALE', 'STALE_ATTEMPT', 'OPINION_STALE', 'RESOLUTION_STALE', 'STATE_CONFLICT', 'RUN_FROZEN',
+]);
+
+export interface OpinionConflictsScope {
+  sessionId: string;
+  messageId: string;
+  runId: string;
+  memberId: string;
+  attempt: number;
+}
+
+type AcceptedOpinion = NonNullable<ReturnType<typeof readOpinion>>;
+type ConflictOpinion = AcceptedOpinion & { digest: string };
+type ResolutionScope = Pick<OpinionConflictsScope, 'messageId' | 'runId' | 'memberId' | 'attempt'>;
+
+interface ConflictsView {
+  currentRevision: number;
+  accepted: AcceptedOpinion;
+  conflicts: ConflictOpinion[];
+}
+
+type ReadState =
+  | { kind: 'idle' | 'loading' | 'unavailable' | 'denied' | 'stale' }
+  | ({ kind: 'ready' } & ConflictsView);
+
+type WriteState =
+  | { kind: 'idle' | 'sending' | 'failed' }
+  | { kind: 'resolved'; revision: number };
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function codeOf(value: unknown): string | undefined {
+  const result = record(value);
+  const codes = [result?.code, record(result?.error)?.code, record(result?.payload)?.code];
+  return codes.find((code): code is string => typeof code === 'string');
+}
+
+function staleState(value: unknown): boolean {
+  const code = codeOf(value);
+  return (code !== undefined && staleCodes.has(code)) || record(value)?.status === 409;
+}
+
+function positiveInt32(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 0x7fffffff;
+}
+
+/**
+ * The conflict reader is offered only while the owner has to reconcile two signed opinions: the
+ * roster reports the pending owner review for this exact attempt and the opinion is unverified.
+ */
+export function readConflictsScope(sessionId: string, expert: ContractReviewRosterExpert): OpinionConflictsScope | null {
+  const { activity } = expert;
+  if (!activity || activity.memberState !== 'pendingReview') return null;
+  if (activity.opinion?.state !== 'PENDING_REVIEW') return null;
+  const { attempt } = activity;
+  if (!positiveInt32(attempt)) return null;
+  return { sessionId, messageId: expert.messageId, runId: expert.runId, memberId: expert.memberId, attempt };
+}
+
+/**
+ * Only a reply that proves the whole requested scope, the accepted revision and one distinct
+ * signed conflict per digest may render. Anything else is treated as unreadable.
+ */
+function readConflicts(value: unknown, scope: ResolutionScope): ConflictsView | undefined {
+  const reply = record(value);
+  if (!reply || reply.ok === false || reply.error != null || redacted(reply)) return undefined;
+  if (reply.messageId !== scope.messageId || reply.runId !== scope.runId) return undefined;
+  const view = record(reply.view);
+  if (!view || redacted(view)) return undefined;
+  if (view.runId !== scope.runId || view.memberId !== scope.memberId || view.attempt !== scope.attempt) return undefined;
+  const { currentRevision } = view;
+  if (!positiveInt32(currentRevision)) return undefined;
+  const accepted = readOpinion(view.accepted);
+  // The accepted opinion must be this member's artifact at the revision the owner is reviewing.
+  if (!accepted || accepted.member !== scope.memberId || accepted.expert === undefined ||
+      accepted.attempt !== scope.attempt || accepted.revision !== currentRevision) return undefined;
+  if (!Array.isArray(view.conflicts)) return undefined;
+  const conflicts: ConflictOpinion[] = [];
+  const digests = new Set<string>();
+  for (const raw of view.conflicts) {
+    const { digest } = record(raw) ?? {};
+    if (typeof digest !== 'string' || !digestPattern.test(digest) || digests.has(digest)) return undefined;
+    const conflict = readOpinion(raw);
+    if (!conflict || conflict.member !== scope.memberId || conflict.attempt !== scope.attempt) return undefined;
+    digests.add(digest);
+    conflicts.push({ ...conflict, digest });
+  }
+  return { currentRevision, accepted, conflicts };
+}
+
+/**
+ * A resolution receipt must echo the exact scope, digest, decision and revision the client sent,
+ * and may only advance the opinion to a later revision.
+ */
+function readResolutionReceipt(value: unknown, scope: ResolutionScope, digest: string, expectedRevision: number) {
+  const receipt = record(value);
+  if (!receipt || receipt.ok === false || receipt.success === false ||
+      receipt.redacted === true || receipt.error != null) return undefined;
+  const { messageId, runId, memberId, attempt, decision, revision } = receipt;
+  if (messageId !== scope.messageId || runId !== scope.runId || memberId !== scope.memberId) return undefined;
+  if (attempt !== scope.attempt || receipt.digest !== digest || decision !== 'adopt') return undefined;
+  if (receipt.expectedRevision !== expectedRevision) return undefined;
+  return positiveInt32(revision) && revision > expectedRevision ? { revision } : undefined;
+}
+
+export function ContractReviewOpinionConflicts({ sessionId, expert, request }: {
+  sessionId: string;
+  expert: ContractReviewRosterExpert;
+  request: ExecutionRequest;
+}) {
+  const scope = readConflictsScope(sessionId, expert);
+  return scope ? <ConflictDetails scope={scope} request={request} /> : null;
+}
+
+function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; request: ExecutionRequest }) {
+  const { t } = useTranslation();
+  const contentId = useId();
+  const { sessionId, messageId, runId, memberId, attempt } = scope;
+  const [open, setOpen] = useState(false);
+  const [read, setRead] = useState<ReadState>({ kind: 'idle' });
+  const [selected, setSelected] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [write, setWrite] = useState<WriteState>({ kind: 'idle' });
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  const busy = useRef(false);
+  const source = useRef(request);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  // A new request identity is a different authorization: no reply for the old one may render.
+  useLayoutEffect(() => {
+    if (source.current === request) return;
+    source.current = request;
+    generation.current += 1;
+    busy.current = false;
+    setOpen(false);
+    setRead({ kind: 'idle' });
+    setSelected(null);
+    setReason('');
+    setWrite({ kind: 'idle' });
+  }, [request]);
+
+  async function load() {
+    if (busy.current) return;
+    const token = generation.current + 1;
+    generation.current = token;
+    const isCurrent = () => mounted.current && generation.current === token;
+    setRead({ kind: 'loading' });
+    setSelected(null);
+    setReason('');
+    setWrite({ kind: 'idle' });
+    try {
+      const value = await request('contract_review.opinion_conflicts', {
+        session_id: sessionId, messageId, runId, memberId, attempt,
+      });
+      if (!isCurrent()) return;
+      if (accessDenied(value) || accessDenied(record(value)?.view)) {
+        // A denial drops every rendered opinion; another explicit open is required.
+        setRead({ kind: 'denied' });
+        return;
+      }
+      const view = readConflicts(value, { messageId, runId, memberId, attempt });
+      setRead(view ? { kind: 'ready', ...view } : { kind: 'unavailable' });
+    } catch (error) {
+      if (!isCurrent()) return;
+      setRead(accessDenied(error) ? { kind: 'denied' } : { kind: 'unavailable' });
+    }
+  }
+
+  async function submit() {
+    if (busy.current || read.kind !== 'ready' || selected === null) return;
+    if (write.kind === 'sending' || write.kind === 'resolved') return;
+    const text = reason.trim();
+    if (!text || text.length > maxReasonLength) return;
+    const digest = selected;
+    const expectedRevision = read.currentRevision;
+    busy.current = true;
+    const token = generation.current + 1;
+    generation.current = token;
+    const isCurrent = () => mounted.current && generation.current === token;
+    setWrite({ kind: 'sending' });
+    try {
+      const value = await request('contract_review.resolve_opinion', {
+        session_id: sessionId,
+        messageId,
+        runId,
+        memberId,
+        attempt,
+        expectedRevision,
+        digest,
+        decision: 'adopt',
+        reason: text,
+      });
+      if (!isCurrent()) return;
+      if (accessDenied(value) || accessDenied(record(value)?.view)) {
+        setRead({ kind: 'denied' });
+        setSelected(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
+        return;
+      }
+      if (staleState(value)) {
+        // The proposal no longer matches this opinion; the owner must reload before deciding.
+        setRead({ kind: 'stale' });
+        setSelected(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
+        return;
+      }
+      const receipt = readResolutionReceipt(value, { messageId, runId, memberId, attempt }, digest, expectedRevision);
+      if (!receipt) {
+        setWrite({ kind: 'failed' });
+        return;
+      }
+      // The receipt only proves the recorded decision and its opinion revision, never a new report.
+      setWrite({ kind: 'resolved', revision: receipt.revision });
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (accessDenied(error)) {
+        setRead({ kind: 'denied' });
+        setSelected(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
+        return;
+      }
+      if (staleState(error)) {
+        setRead({ kind: 'stale' });
+        setSelected(null);
+        setReason('');
+        setWrite({ kind: 'idle' });
+        return;
+      }
+      // The decision may have been recorded; keep the reason and selection so a resubmit keeps
+      // retransmitting the exact same payload.
+      setWrite({ kind: 'failed' });
+    } finally {
+      if (mounted.current && generation.current === token) busy.current = false;
+    }
+  }
+
+  const ready = read.kind === 'ready' ? read : undefined;
+  const resolved = write.kind === 'resolved';
+  const sending = write.kind === 'sending';
+  const explanation = reason.trim();
+  const canSubmit = ready !== undefined && selected !== null && explanation.length > 0 &&
+    explanation.length <= maxReasonLength && !sending && !resolved;
+
+  function toggle() {
+    if (busy.current) return;
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    // Every open is an explicit read; reopening drops the old reply instead of replaying it.
+    setOpen(true);
+    void load();
+  }
+
+  return (
+    <div className="space-y-2 border-t border-border pt-2" data-testid="contract-review-conflicts">
+      <Button
+        size="sm"
+        variant="quiet"
+        aria-expanded={open}
+        aria-controls={open ? contentId : undefined}
+        disabled={sending}
+        data-testid="contract-review-open-conflicts"
+        onClick={toggle}
+      >
+        {t(`${copy}.${open ? 'close' : 'open'}`)}
+      </Button>
+      {open && (
+        <section id={contentId} className="space-y-2" aria-label={t(`${copy}.title`)}>
+          {(read.kind === 'loading' || read.kind === 'unavailable' || read.kind === 'denied') && (
+            <p
+              role={read.kind === 'loading' ? 'status' : 'alert'}
+              className={read.kind === 'unavailable' ? 'text-danger' : 'text-text-muted'}
+              data-testid="contract-review-conflicts-notice"
+              data-variant={read.kind}
+            >
+              {t(`${copy}.${read.kind}`)}
+            </p>
+          )}
+          {read.kind === 'stale' && (
+            <div className="space-y-1">
+              <p role="alert" className="text-warn" data-testid="contract-review-conflicts-notice" data-variant="stale">
+                {t(`${copy}.stale`)}
+              </p>
+              <Button
+                size="sm"
+                disabled={sending}
+                data-testid="contract-review-reload-conflicts"
+                onClick={() => void load()}
+              >
+                {t(`${copy}.reload`)}
+              </Button>
+            </div>
+          )}
+          {ready && (
+            <>
+              <p className="text-text-muted" data-testid="contract-review-conflicts-revision">
+                {t(`${copy}.currentRevision`, { revision: ready.currentRevision })}
+              </p>
+              <div className="space-y-1" data-testid="contract-review-conflicts-accepted">
+                <h4 className="font-medium">{t(`${copy}.accepted`)}</h4>
+                <p className="text-text-muted">
+                  {ready.accepted.expert} · {ready.accepted.member} ·{' '}
+                  {t('contractReview.revision', { rev: ready.accepted.revision })}
+                </p>
+                <ReviewFindings findings={ready.accepted.findings} />
+              </div>
+              {ready.conflicts.length === 0 ? (
+                <p role="status" className="text-text-muted" data-testid="contract-review-conflicts-empty">
+                  {t(`${copy}.noConflicts`)}
+                </p>
+              ) : (
+                <>
+                  <ul className="space-y-2" aria-label={t(`${copy}.conflicting`)} data-testid="contract-review-conflicts-list">
+                    {ready.conflicts.map((conflict, index) => (
+                      <li
+                        key={conflict.digest}
+                        className="space-y-1 rounded-md border border-border p-2"
+                        data-testid="contract-review-conflict"
+                        data-variant={conflict.digest}
+                      >
+                        <h4 className="font-medium">{t(`${copy}.conflicting`)}</h4>
+                        <p className="text-text-muted">
+                          {conflict.expert} · {conflict.member} ·{' '}
+                          {t('contractReview.revision', { rev: conflict.revision })}
+                        </p>
+                        <p className="break-all text-xs text-text-muted">
+                          {t(`${copy}.digest`, { digest: conflict.digest })}
+                        </p>
+                        <ReviewFindings findings={conflict.findings} />
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          aria-pressed={selected === conflict.digest}
+                          disabled={sending || resolved}
+                          data-testid={index === 0
+                            ? 'contract-review-conflict-adopt'
+                            : `contract-review-conflict-adopt-${conflict.digest}`}
+                          onClick={() => {
+                            if (busy.current) return;
+                            setSelected(conflict.digest);
+                          }}
+                        >
+                          {t(`${copy}.choose`)}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                  {resolved ? (
+                    <div role="status" className="space-y-1" data-testid="contract-review-resolution-receipt">
+                      <p>
+                        {t(`${copy}.receipt`, {
+                          revision: write.kind === 'resolved' ? write.revision : ready.currentRevision,
+                        })}
+                      </p>
+                      <p className="text-xs text-text-muted">{t(`${copy}.receiptNote`)}</p>
+                    </div>
+                  ) : (
+                    <form
+                      className="space-y-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void submit();
+                      }}
+                    >
+                      <p className="text-xs text-text-muted">{t(`${copy}.hint`)}</p>
+                      <label className="flex flex-col gap-1">
+                        {t(`${copy}.reason`)}
+                        <Textarea
+                          required
+                          rows={3}
+                          maxLength={maxReasonLength}
+                          value={reason}
+                          disabled={sending}
+                          data-testid="contract-review-resolution-reason"
+                          onChange={(value) => {
+                            if (!busy.current) setReason(value);
+                          }}
+                        />
+                      </label>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="primary"
+                        loading={sending}
+                        disabled={!canSubmit}
+                        data-testid="contract-review-confirm-resolution"
+                      >
+                        {t(`${copy}.${sending ? 'submitting' : 'submit'}`)}
+                      </Button>
+                      {write.kind === 'failed' && (
+                        <p role="alert" className="text-danger" data-testid="contract-review-resolution-error">
+                          {t(`${copy}.failed`)}
+                        </p>
+                      )}
+                    </form>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
