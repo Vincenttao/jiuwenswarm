@@ -108,38 +108,6 @@ class _ProbeChannel:
         self.responses.append((bool(ok), code))
 
 
-def _probe_dispatch_kwargs(
-    dispatch_web_request: Any,
-    *,
-    method: str,
-    outbound: Any,
-    request_id: str,
-    params: dict[str, Any],
-    session: Any,
-    request: Any,
-) -> dict[str, Any]:
-    """Mirror the installed Gateway's dispatch signature instead of guessing it."""
-    try:
-        parameters = inspect.signature(dispatch_web_request).parameters
-    except (TypeError, ValueError):
-        return {"method": method, "outbound": outbound, "request_id": request_id, "params": params}
-    values: dict[str, Any] = {
-        "method": method,
-        "outbound": outbound,
-        "request_id": request_id,
-        "params": params,
-        "user_message": outbound.user_message,
-        "session": session,
-        "request": request,
-    }
-    # Older or newer Gateway builds may name the payload bag "payload".
-    if "params" not in parameters and "payload" in parameters:
-        values["payload"] = params
-    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
-        return values
-    return {name: value for name, value in values.items() if name in parameters}
-
-
 async def _probe_native_contract_review_routes(dispatch_web_request: Any) -> None:
     """Dispatch every native contract-review route without credentials or network."""
     for method in _NATIVE_CONTRACT_REVIEW_METHODS:
