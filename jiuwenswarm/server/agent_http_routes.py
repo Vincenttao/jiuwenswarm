@@ -1478,6 +1478,246 @@ async def _runtime_contract_review_retry(
         return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
 
 
+_NATIVE_REVIEW_CONFLICT_QUERY = frozenset({"runId", "memberId", "attempt"})
+_NATIVE_REVIEW_CONFLICT_FIELDS = frozenset({
+    "runId", "memberId", "attempt", "expectedRevision", "digest", "decision", "reason",
+})
+_NATIVE_REVIEW_CONFLICT_DECISIONS = ("restore", "adopt")
+# OpinionConflictEndpoint takes one small decision body and one bounded conflict set.
+_NATIVE_REVIEW_CONFLICT_MAX_BODY_BYTES = 64 * 1024
+_NATIVE_REVIEW_CONFLICT_MAX_REASON = 4096
+_NATIVE_REVIEW_CONFLICT_MAX_CONFLICTS = 64
+_NATIVE_REVIEW_CONFLICT_ROUTE_ID = r"[A-Za-z0-9_-]{1,128}"
+# Java names why the caller's own action was refused; every other code stays opaque.
+_NATIVE_REVIEW_CONFLICT_CODES = frozenset({
+    "REVISION_STALE", "ATTEMPT_STALE", "RUN_FROZEN", "NO_PENDING_CONFLICT", "CONFLICT_NOT_PENDING",
+    "RESOLUTION_CONFLICT",
+})
+_NATIVE_REVIEW_CONFLICT_DEFAULT_CODE = "OPINION_CONFLICT"
+
+
+def _native_review_conflict_scope(request: Request) -> tuple[str, str, int]:
+    """Parse the three query fields that name one member attempt's conflicts."""
+    import re
+
+    pairs = request.query_params.multi_items()
+    params = dict(pairs)
+    if len(pairs) != len(params) or params.keys() != _NATIVE_REVIEW_CONFLICT_QUERY:
+        raise ValueError("Invalid opinion conflict query fields")
+    run_id, member_id, raw_attempt = (params[key] for key in ("runId", "memberId", "attempt"))
+    for value in (run_id, member_id):
+        if re.fullmatch(_NATIVE_REVIEW_CONFLICT_ROUTE_ID, value) is None:
+            raise ValueError("Invalid opinion conflict identifier")
+    # Java compares one exact attempt, never a coerced or oversized value.
+    if (len(raw_attempt) > len(str(_NATIVE_REVIEW_MAX_JAVA_INT))
+            or re.fullmatch(r"[1-9][0-9]*", raw_attempt) is None
+            or int(raw_attempt) > _NATIVE_REVIEW_MAX_JAVA_INT):
+        raise ValueError("Invalid opinion conflict attempt")
+    return run_id, member_id, int(raw_attempt)
+
+
+def _parse_native_review_conflict_decision(raw: bytes) -> tuple[str, str, int, int, str, str, str]:
+    """Accept only one exact resolution of the conflict revision the caller was shown."""
+    import re
+
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import _text
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _is_digest
+
+    body = json.loads(raw.decode("utf-8"), object_pairs_hook=_confirmation_json_object)
+    if not isinstance(body, dict) or body.keys() != _NATIVE_REVIEW_CONFLICT_FIELDS:
+        raise ValueError("Invalid opinion conflict fields")
+    run_id, member_id = body["runId"], body["memberId"]
+    if any(not isinstance(value, str) or re.fullmatch(_NATIVE_REVIEW_CONFLICT_ROUTE_ID, value) is None
+           for value in (run_id, member_id)):
+        raise ValueError("Invalid opinion conflict identifier")
+    attempt, expected_revision = body["attempt"], body["expectedRevision"]
+    if any(type(value) is not int or not 1 <= value <= _NATIVE_REVIEW_MAX_JAVA_INT
+           for value in (attempt, expected_revision)):
+        raise ValueError("Invalid opinion conflict integer")
+    digest, decision, reason = body["digest"], body["decision"], body["reason"]
+    if not _is_digest(digest) or decision not in _NATIVE_REVIEW_CONFLICT_DECISIONS:
+        raise ValueError("Invalid opinion conflict action")
+    if not _text(reason, _NATIVE_REVIEW_CONFLICT_MAX_REASON) or "\x00" in reason:
+        raise ValueError("Invalid opinion conflict reason")
+    return run_id, member_id, attempt, expected_revision, digest, decision, reason
+
+
+def _public_native_review_opinion_conflicts(
+    body: dict[str, Any], run_id: str, member_id: str, attempt: int,
+    roster: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    """Check the signed conflict identity before publishing only its current opinions."""
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _is_digest
+
+    if (body.get("runId") != run_id or body.get("memberId") != member_id
+            or type(body.get("attempt")) is not int or body["attempt"] != attempt):
+        raise ValueError("Native opinion conflicts do not match the requested run")
+    current_revision = body.get("currentRevision")
+    if type(current_revision) is not int or not 1 <= current_revision <= _NATIVE_REVIEW_MAX_JAVA_INT:
+        raise ValueError("Invalid native opinion conflict revision")
+
+    accepted = body.get("accepted")
+    if accepted is not None:
+        if not isinstance(accepted, dict):
+            raise ValueError("Invalid native accepted opinion")
+        revision = accepted.get("revision")
+        if type(revision) is not int or not 1 <= revision <= current_revision:
+            raise ValueError("Invalid native accepted opinion revision")
+        accepted = _public_native_review_opinion(accepted, member_id, attempt, revision, roster)
+
+    raw_conflicts = body.get("conflicts")
+    if not isinstance(raw_conflicts, list) or len(raw_conflicts) > _NATIVE_REVIEW_CONFLICT_MAX_CONFLICTS:
+        raise ValueError("Invalid native opinion conflicts")
+    conflicts = []
+    for row in raw_conflicts:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid native opinion conflict")
+        revision, digest = row.get("revision"), row.get("digest")
+        if type(revision) is not int or not 1 <= revision <= current_revision or not _is_digest(digest):
+            raise ValueError("Invalid native opinion conflict entry")
+        # Keep Java's order: each entry stays the exact opinion this revision carried.
+        conflicts.append({
+            **_public_native_review_opinion(row, member_id, attempt, revision, roster), "digest": digest,
+        })
+
+    return {
+        "runId": run_id, "memberId": member_id, "attempt": attempt, "currentRevision": current_revision,
+        "accepted": accepted, "conflicts": conflicts,
+    }
+
+
+def _public_native_review_conflict_resolution(
+    body: dict[str, Any], message_id: str, run_id: str, member_id: str, attempt: int,
+    expected_revision: int, digest: str, decision: str,
+) -> dict[str, Any]:
+    """Keep only the fields that prove Java committed this exact resolution."""
+    if (("runId" in body and body["runId"] != run_id)
+            or ("memberId" in body and body["memberId"] != member_id)
+            or ("attempt" in body and (type(body["attempt"]) is not int or body["attempt"] != attempt))):
+        raise ValueError("Native opinion conflict resolution does not match the requested run")
+    resolved = _native_review_report_fields(body, {
+        "expectedRevision": int, "digest": str, "decision": str, "revision": int,
+    })
+    if (resolved["expectedRevision"], resolved["digest"], resolved["decision"]) != (
+        expected_revision, digest, decision,
+    ):
+        raise ValueError("Native opinion conflict resolution does not match the request")
+    return {
+        "messageId": message_id, "runId": run_id, "memberId": member_id, "attempt": attempt,
+        "expectedRevision": expected_revision, "digest": digest, "decision": decision,
+        "revision": resolved["revision"],
+    }
+
+
+async def _runtime_contract_review_opinion_conflicts(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    """Read or resolve one member attempt's opinion conflicts inside its original command."""
+    import sqlite3
+    from urllib.parse import urlencode
+
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_intake_binding
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+
+    decision = None
+    if request.method == "POST":
+        raw = await request.body()
+        if len(raw) > _NATIVE_REVIEW_CONFLICT_MAX_BODY_BYTES:
+            return respond({"code": "PAYLOAD_TOO_LARGE"}, 413)
+        try:
+            decision = _parse_native_review_conflict_decision(raw)
+        except (ValueError, RecursionError):
+            return respond({"code": "INVALID_REQUEST"}, 400)
+        run_id, member_id, attempt = decision[:3]
+    else:
+        try:
+            run_id, member_id, attempt = _native_review_conflict_scope(request)
+        except ValueError:
+            return respond({"code": "INVALID_REQUEST"}, 400)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    binding = native_intake_binding(command)
+    if binding is None:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+    try:
+        with bind_control_tenant(agent_request):
+            # The current signed GET proves project access and the exact confirmed run/member.
+            plan = _native_review_execution_body(await _request_native_review_plan(command, binding[2]))
+            if isinstance(plan, int):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404) if plan == 404 else respond(
+                    _NATIVE_REVIEW_UNAVAILABLE, 503)
+            proof = _parse_confirmation(plan, command, binding)
+            if proof is None or proof.run_id != run_id:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            roster = {row["memberId"]: (row["specialty"], row["expert"]) for row in proof.members}
+            if member_id not in roster:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+            source = urlencode({
+                "hostInstance": command.host_id, "sessionId": command.session_id,
+                "messageId": command.message_id,
+            })
+            path = (f"/runs/{run_id}/members/{member_id}/attempts/{attempt}"
+                    f"/opinion-conflicts/native?{source}")
+            # The source may have been archived or rebound while Java checked the plan.
+            await recheck_native_source(command)
+            if decision is None:
+                outcome = _native_review_execution_body(await _request_native_review_api(command, path))
+                if outcome == 404:
+                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                if outcome == 400:
+                    return respond({"code": "INVALID_REQUEST"}, 400)
+                if isinstance(outcome, int):
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                view = _public_native_review_opinion_conflicts(outcome, run_id, member_id, attempt, roster)
+                await recheck_native_source(command)
+                return respond({"messageId": command.message_id, "runId": run_id, "view": view})
+
+            _, _, _, expected_revision, digest, choice, reason = decision
+            result = await _request_native_review_api(command, path, post_body={
+                "expectedRevision": expected_revision, "digest": digest, "decision": choice, "reason": reason,
+            })
+            status = result if isinstance(result, int) else result.status_code
+            if status == 403:
+                code = _native_review_refusal_code(result)
+                if code == "EXPERT_GRANT_REVOKED":
+                    return respond({"code": code}, 403)
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if status == 409:
+                code = _native_review_refusal_code(result)
+                if code not in _NATIVE_REVIEW_CONFLICT_CODES:
+                    code = _NATIVE_REVIEW_CONFLICT_DEFAULT_CODE
+                return respond({"code": code}, 409)
+            outcome = _native_review_execution_body(result)
+            if outcome == 404:
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if outcome == 400:
+                return respond({"code": "INVALID_REQUEST"}, 400)
+            if isinstance(outcome, int):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            resolved = _public_native_review_conflict_resolution(
+                outcome, command.message_id, run_id, member_id, attempt,
+                expected_revision, digest, choice,
+            )
+            await recheck_native_source(command)
+            return respond(resolved)
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, sqlite3.Error, ValueError, RecursionError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+
 # PlanPatchEndpoint accepts at most 64 KiB and a positive Java int revision.
 _NATIVE_REVIEW_EDIT_MAX_BYTES = 64 * 1024
 # PlanRefreshEndpoint takes the same small bound; its body is two scalar fields.
