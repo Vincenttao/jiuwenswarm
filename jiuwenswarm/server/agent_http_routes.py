@@ -850,6 +850,7 @@ async def _runtime_contract_review(
         ContractReviewCommandStore,
         SubmissionConflict,
     )
+    from jiuwenswarm.server.runtime.session.contract_review_upload import UploadNotReady
     from jiuwenswarm.server.runtime.session.session_metadata import get_session_metadata
 
     def open_store() -> ContractReviewCommandStore:
@@ -860,10 +861,12 @@ async def _runtime_contract_review(
             store = await asyncio.to_thread(open_store)
             command = await admit_native_chat(
                 agent_request, store, host_id,
-                lambda session_id: get_session_metadata(session_id, cache_bust=True),
+                lambda session_id: get_session_metadata(session_id, cache_bust=True, enable_writeback=False),
             )
     except PermissionError:
         return fail(403, "FORBIDDEN", "Contract review source unavailable")
+    except UploadNotReady:
+        return _native_review_response(agent_request, {"code": "UPLOAD_NOT_READY"}, 409)
     except SubmissionConflict:
         return fail(409, "SUBMISSION_CONFLICT", "Submission key already binds different input")
     except ValueError:
