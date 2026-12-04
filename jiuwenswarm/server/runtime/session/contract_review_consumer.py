@@ -61,7 +61,7 @@ def _queues():
 
 
 async def _poll(
-    client: httpx.AsyncClient, host_id: str, signing_key: bytes, *, recovery: bool = False,
+    client: httpx.AsyncClient, host_id: str, signing_key: bytes, *, recovery: bool = False, supplement: bool = False,
 ) -> None:
     from .contract_review_intake_runner import SourceForbidden
     from .contract_review_confirmation import recover_native_confirmation
@@ -104,6 +104,10 @@ async def _poll(
                             # One bounded page per tenant per pass. A slow read does not
                             # hold back other confirmations in the page or the intake lane.
                             await asyncio.gather(*(recover(command) for _, command in page))
+                        elif supplement:
+                            runner = NativeSupplementRunner(store, client, authorizer, open_native_upload)
+                            async with asyncio.timeout(55):
+                                await runner.run_once(host_id=host_id)
                         else:
                             runner = NativeIntakeRunner(store, client, authorizer, open_native_upload)
                             # Bound the whole attempt, not just each individual HTTP operation.
@@ -128,6 +132,7 @@ async def native_review_lifespan(_app):
         tasks = (
             asyncio.create_task(_poll(client, host_id, signing_key), name="native-contract-review"),
             asyncio.create_task(_poll(client, host_id, signing_key, recovery=True), name="native-review-recovery"),
+            asyncio.create_task(_poll(client, host_id, signing_key, supplement=True), name="native-review-supplement"),
         )
         try:
             yield
