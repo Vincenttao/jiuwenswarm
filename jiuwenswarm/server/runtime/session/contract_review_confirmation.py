@@ -28,6 +28,7 @@ class NativeConfirmation:
     members: list[dict[str, str]]
     reports: dict[int, str]
     supplement_requests: tuple[NativeSupplementRequest, ...] = ()
+    supplement_decisions: tuple[NativeSupplementDecision, ...] | None = ()
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
