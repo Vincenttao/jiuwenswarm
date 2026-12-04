@@ -341,11 +341,17 @@ test('the native member area opens the correct expert when two batches use the s
   };
   let ready = false;
   let denied = false;
+  let activity;
   const view = await mount(async (method, params) => {
     assert.equal(method, 'contract_review.snapshot');
     if (params.session_id !== 'original') return empty;
     if (denied) throw Object.assign(new Error('private denial detail'), { code: 'FORBIDDEN' });
-    return ready ? recovered : snapshot;
+    if (!ready) return snapshot;
+    return { ...recovered, tasks: recovered.tasks.map((task) => (
+      task.payload.memberId === 'member-23' && activity
+        ? { ...task, payload: { ...task.payload, activity } }
+        : task
+    )) };
   }, true);
   try {
     await view.render('original');
@@ -366,8 +372,26 @@ test('the native member area opens the correct expert when two batches use the s
     assert.match(detail.textContent, /run-23/);
     assert.match(detail.textContent, /待派单/);
     assert.doesNotMatch(detail.textContent, /run-12/);
+    activity = {
+      attempt: 1,
+      memberState: 'DELIVERED',
+      operations: [
+        { operationKey: 'admit-23', action: 'admit', attempt: 1, state: 'ACCEPTED', taskId: 'remote-task-23' },
+        { operationKey: 'resume-23', action: 'resume', attempt: 1, state: 'PENDING_VERIFICATION' },
+        { operationKey: 'other-attempt', action: 'resume', attempt: 2, state: 'ACCEPTED', taskId: 'wrong-attempt-task' },
+      ],
+      opinion: { state: 'ACCEPTED', revision: 1 },
+    };
+    await waitForNativeReview(() => detail.textContent.includes('remote-task-23'), 240);
+    assert.match(detail.textContent, /已受理/);
+    assert.match(detail.textContent, /待核实/);
+    assert.match(detail.textContent, /验收通过/);
+    assert.doesNotMatch(detail.textContent, /wrong-attempt-task|run-12/);
     await act(async () => row('review-coordinator').click());
     assert.match(detail.textContent, /Agent-Hub/);
+    assert.match(detail.textContent, /run-23/);
+    assert.match(detail.textContent, /run-12/);
+    assert.match(detail.textContent, /remote-task-23/);
     denied = true;
     await waitForNativeReview(() => !view.container.querySelector('[data-testid="contract-review-members"]'), 240);
     assert.doesNotMatch(view.container.textContent, /private denial detail|member-23/);
