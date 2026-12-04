@@ -41,6 +41,7 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.attempts` | `GET /api/v1/contract-review/commands/{messageId}/execution/attempts` | 以 `runId` 和 `memberId` 查询成员的活动尝试和已采集尝试。 |
 | `contract_review.steps` 与 `contract_review.step` | `GET /api/v1/contract-review/commands/{messageId}/execution/{steps 或 step}` | 按同一批次、成员和尝试读取已验证步骤前缀。列表可用 `after` 分页，详情按 `seq` 读取和重查授权。 |
 | `contract_review.evidence` | `GET /api/v1/contract-review/commands/{messageId}/execution/evidence` | 按原会话、批次、成员、尝试、步骤序号及准确的 `ref` 查询引用页，返回材料标识、版本、页码与该页文本。 |
+| `contract_review.retry` | `POST /api/v1/contract-review/commands/{messageId}/retry` | 按 `runId`、`memberId`、当前失败 `attempt` 和 `reason` 确认重试。返回原尝试与新尝试编号。 |
 | `contract_review.opinion` | `GET /api/v1/contract-review/commands/{messageId}/execution/opinion` | 按 `runId`、`memberId`、`attempt`、`revision` 在原会话独立读取已验收的署名意见和授权引文。 |
 | `contract_review.report` | `GET /api/v1/contract-review/commands/{messageId}/execution/report` | 以 `runId` 和 `revision` 打开原会话中已落库的报告修订，返回委托重点、署名意见以及仍有授权的条款引文和位置。 |
 | `contract_review.supplement_decide` | `POST /api/v1/contract-review/commands/{messageId}/supplement-decision` | 负责人在原会话按持久卡片标识提交用途和理由。附件续接原专家任务。正文修订返回正文版本及原批次是否冻结。 |
@@ -74,6 +75,8 @@ Java 在确认事务内记录来源会话和批次。宿主后台从同一事务
 步骤中的明确页引用可以打开原页文本预览。宿主验证原会话和批次归属。Java 在同一读快照里核对连续前缀、步骤中记录的原始引用和当前的材料授权，再读取准确的材料页。轮询得到拒绝、步骤脱敏或切换引用后，客户端清除先前展示的文本。
 
 在原生成员详情打开某一专家当前已验收的意见。宿主复核来源会话和确认名单后，向编排服务提供本条委托的来源绑定。编排服务按批次、成员、尝试和意见修订读取已验收记录，并同时核对项目角色和授予该尝试的材料，验证引文确实出现在所标页码。用户可在其他专家待补件期间查看意见。关闭面板、改变会话或权限检查被拒绝时撤下正文。
+
+负责人只能对 Java 标记可重试的当前失败尝试提交理由。宿主用来源会话、消息、批次、成员、失败尝试和原理由计算稳定请求键。重发同一操作可恢复回执。Java 在锁定批次与成员的事务里再次检查负责人的权限、确认来源和旧受理记录。成功时登记一个新尝试和待派发操作，旧回执保留在历史。冻结批次拒绝新重试。添加尝试回执表示已排队，收到对应远端证据才显示专家已受理。
 
 ## 原会话定向补件
 
