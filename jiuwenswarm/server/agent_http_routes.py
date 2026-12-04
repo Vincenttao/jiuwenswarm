@@ -848,6 +848,7 @@ async def _request_native_review_api(
 
 _NATIVE_REVIEW_EXECUTION_PARAMS = {
     "graph": {"runId"},
+    "report": {"runId", "revision"},
     "attempts": {"runId", "memberId"},
     "steps": {"runId", "memberId", "attempt"},
     "step": {"runId", "memberId", "attempt", "seq"},
