@@ -30,7 +30,7 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | --- | --- | --- |
 | `contract_review.upload` | `POST /api/v1/contract-review/uploads` | 原会话逐块上传 PDF。提交 SHA-256 `fileRef`、总字节数、当前偏移和 Base64 块。宿主返回下一个偏移，校验完整文件后才返回 `filename`。 |
 | `chat.send` | `POST /api/v1/chat/completions` | 显式 `contract_review` 携带提交键和附件引用。宿主返回 `messageId` 和接收状态，同键同内容复用已有委托。普通聊天沿用常规路径。 |
-| `contract_review.status` | `GET /api/v1/contract-review/commands/{messageId}` | 原会话用稳定消息 ID 读取 `pending`、`failed` 或 `plan_ready`。扫描件无正文时可返回页码，计划回执通过当前 Java 项目授权后返回。 |
+| `contract_review.status` | `GET /api/v1/contract-review/commands/{messageId}` | 原会话用稳定消息 ID 读取 `pending`、`failed` 或 `plan_ready`。扫描件无正文时可返回页码，计划回执通过当前 Java 项目授权后返回。补件落库后返回 `supplement_received`，并按原成员、尝试、请求及提交键复查 Java 回执。 |
 | `contract_review.plan` | `GET /api/v1/contract-review/commands/{messageId}/plan` | 读取原委托绑定的最新计划。Java 检查原委托用户及当前项目权限。计划包含候选资格、可增补的专业及已确认的批次 ID。 |
 | `contract_review.revise` | `PATCH /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId`、`rev`、`action`、`specialty`、`reason` 及动作要求的 `expert`。Java 在保存时比对修订号。成功后返回当前计划。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
