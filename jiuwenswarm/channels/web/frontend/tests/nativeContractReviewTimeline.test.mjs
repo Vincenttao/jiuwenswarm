@@ -331,10 +331,10 @@ test('the native member area opens the correct expert when two batches use the s
     highSequence: 7,
     cards: [planCard, secondCard],
     members: [coordinator, ...batches.map((payload, index) => ({
-      kind: 'member', entity_id: `${payload.runId}:${payload.memberId}`, version: 1, sequence: 4 + index, payload,
+      kind: 'member', entity_id: JSON.stringify([payload.runId, payload.memberId]), version: 1, sequence: 4 + index, payload,
     }))],
     tasks: batches.map((payload, index) => ({
-      kind: 'task', entity_id: `${payload.runId}:${payload.memberId}`, version: 1, sequence: 6 + index,
+      kind: 'task', entity_id: JSON.stringify([payload.runId, payload.memberId]), version: 1, sequence: 6 + index,
       payload: { ...payload, state: 'PENDING_DISPATCH' },
     })),
   };
@@ -348,14 +348,17 @@ test('the native member area opens the correct expert when two batches use the s
     await view.render('original');
     const memberArea = view.container.querySelector('[data-testid="contract-review-members"]');
     assert.ok(memberArea);
-    const row = (memberId) => memberArea.querySelector(`[data-testid="team-area-member-item"][data-variant="${memberId}"]`);
+    const row = (memberId) => [...memberArea.querySelectorAll('[data-testid="team-area-member-item"]')]
+      .find((button) => button.dataset.variant === memberId);
+    const first = JSON.stringify(['run-12', 'member-12']);
+    const second = JSON.stringify(['run-23', 'member-23']);
     assert.ok(row('review-coordinator'));
-    assert.equal(row('run-12:member-12'), null);
+    assert.equal(row(first), undefined);
     ready = true;
-    await waitForNativeReview(() => row('run-12:member-12'), 240);
-    assert.ok(row('run-12:member-12'));
-    assert.ok(row('run-23:member-23'));
-    await act(async () => row('run-23:member-23').click());
+    await waitForNativeReview(() => row(first), 240);
+    assert.ok(row(first));
+    assert.ok(row(second));
+    await act(async () => row(second).click());
     const detail = memberArea.querySelector('[data-testid="contract-review-member-detail"]');
     assert.match(detail.textContent, /run-23/);
     assert.match(detail.textContent, /待派单/);
