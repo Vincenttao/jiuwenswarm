@@ -51,7 +51,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 ; In-place updates must retain a user's existing custom per-user directory.
 UsePreviousAppDir=yes
 DefaultGroupName={#MyAppName}
-OutputDir={#ProjectRoot}\dist
+OutputDir={#ProjectRoot}\{#ElectronDistSubdir}
 #ifdef ELECTRON_FRONTEND_ONLY
   OutputBaseFilename={#MyAppName}-frontend-test-{#MyAppVersion}
 #else
