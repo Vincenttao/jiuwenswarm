@@ -250,6 +250,7 @@ function isConflict(code: unknown): boolean {
 const receiptEvent = 'contract-review-submitted';
 const receiptLimit = 32;
 const pollDelayMs = 750;
+const snapshotPollDelayMs = 1800;
 
 type ReceiptProgress = { kind: 'pending' } | { kind: 'failed'; scanned: boolean; page: number | null };
 type Receipt = { progress: ReceiptProgress | null; timer?: number };
