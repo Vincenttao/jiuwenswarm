@@ -817,7 +817,7 @@ if (-not $FrontendOnly) {
 # ── 5. Assemble final Electron app ────────────────────────────────────────────
 Write-Host "`n[5/6] Assembling Electron desktop app..." -ForegroundColor Yellow
 
-$ElectronAppDir = Join-Path $ProjectRoot "dist\$BuildDisplayName-Electron"
+$ElectronAppDir = Join-Path $DistributionRoot "$BuildDisplayName-Electron"
 if (Test-Path $ElectronAppDir) {
     Remove-Item $ElectronAppDir -Recurse -Force
 }
