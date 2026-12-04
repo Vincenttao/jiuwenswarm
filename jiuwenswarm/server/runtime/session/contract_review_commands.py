@@ -295,13 +295,15 @@ class ContractReviewCommandStore:
         plan_rev: int | None = None,
         reports: dict[int, str] | None = None,
         supplement_requests: tuple[NativeSupplementRequest, ...] = (),
+        supplement_decisions: tuple[NativeSupplementDecision, ...] = (),
     ) -> bool:
         """Project verified confirmation facts; return whether the roster was newly imported."""
         binding = native_intake_binding(command)
         if binding is None or not members:
             raise ValueError("Missing native confirmation binding or roster")
         project, _, plan_id, min_rev = binding
-        if (reports or supplement_requests) and (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647):
+        supplements = (*supplement_requests, *supplement_decisions)
+        if (reports or supplements) and (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647):
             raise ValueError("Missing confirmed plan revision for native cards")
         message_id = command.message_id
         with self._transaction() as conn:
