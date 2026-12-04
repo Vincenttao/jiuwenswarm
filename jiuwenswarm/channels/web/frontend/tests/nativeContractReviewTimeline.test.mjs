@@ -220,6 +220,64 @@ test('report details load on explicit open and disappear after material or sessi
   } finally { await view.close(); }
 });
 
+test('the member drawer opens the accepted opinion while another expert still needs material', async () => {
+  const assignments = ['legal', 'finance'].map((specialty) => ({ messageId, planId: 'p1', runId: 'run-1',
+    specialty, expert: specialty + '-v1', memberId: specialty + '-1' }));
+  const members = assignments.map((payload) => ({ kind: 'member',
+    entity_id: JSON.stringify([payload.runId, payload.memberId]), payload }));
+  const tasks = members.map((member, index) => ({ ...member, kind: 'task', payload: { ...member.payload,
+    state: 'PENDING_DISPATCH', activity: { attempt: 2, operations: [], memberState: index ? 'INPUT_REQUIRED' : 'DELIVERED',
+      ...(index ? {} : { opinion: { state: 'ACCEPTED', revision: 3 } }) } } }));
+  const result = { messageId, runId: 'run-1', view: { member: 'legal-1', expert: 'legal-v1', attempt: 2, revision: 3,
+    opinion: { findings: [{ item: '付款责任', result: '法务意见：核对计量', comment: '留存复核记录',
+      basis: { materialId: 'C1', version: 'V1', page: 2, quote: '<b>已确认的付款条件</b>' } }] } } };
+  let next = async () => result;
+  let reads = 0;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') return params.session_id === 'original' ?
+      { ...snapshot, highSequence: 6, members: [coordinator, ...members], tasks } : empty;
+    assert.equal(method, 'contract_review.opinion');
+    assert.deepEqual(params, { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1', attempt: 2, revision: 3 });
+    reads += 1;
+    return next();
+  }, true);
+  const row = (member) => [...view.container.querySelectorAll('[data-testid="team-area-member-item"]')]
+    .find((button) => button.dataset.variant === 'run-1:' + member);
+  const detail = () => view.container.querySelector('[data-testid="contract-review-opinion-detail"]');
+  try {
+    await view.render('original');
+    await act(async () => row('finance-1').click());
+    assert.match(view.container.textContent, /待补件/);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-open-opinion"]'), null);
+    await act(async () => row('legal-1').click());
+    assert.equal(reads, 0);
+    await view.click('contract-review-open-opinion');
+    assert.equal(reads, 1);
+    assert.match(detail().textContent, /legal-v1.*核对计量/);
+    assert.match(detail().textContent, /C1.*V1.*第 2 页/);
+    assert.match(detail().textContent, /<b>已确认的付款条件<\/b>/);
+    assert.equal(detail().querySelector('b'), null);
+    next = async () => { throw Object.assign(new Error('private refusal detail'), { code: 'NOT_FOUND' }); };
+    await waitForNativeReview(() => reads > 1, 120);
+    assert.doesNotMatch(view.container.textContent, /已确认的付款条件|private refusal detail/);
+    await act(async () => row('finance-1').click());
+    assert.equal(detail(), null);
+    let delayed;
+    next = () => new Promise((resolve) => { delayed = resolve; });
+    await act(async () => row('legal-1').click());
+    await view.click('contract-review-open-opinion');
+    assert.equal(typeof delayed, 'function');
+    await view.render('different');
+    await act(async () => delayed(result));
+    assert.doesNotMatch(view.container.textContent, /已确认的付款条件/);
+    await view.render('original');
+    next = async () => ({ ...result, view: { ...result.view, attempt: 3 } });
+    await act(async () => row('legal-1').click());
+    await view.click('contract-review-open-opinion');
+    assert.doesNotMatch(view.container.textContent, /已确认的付款条件/);
+  } finally { await view.close(); }
+});
+
 test('native supplement selects a reply card, stages one PDF, and sends only its opaque target', async () => {
   const a = 'supplement-' + 'a'.repeat(64);
   const b = 'supplement-' + 'b'.repeat(64);
