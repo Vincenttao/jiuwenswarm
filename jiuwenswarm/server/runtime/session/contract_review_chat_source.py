@@ -132,15 +132,15 @@ async def admit_native_chat(
         raise OSError("Unable to record contract review submission") from None
 
 
-async def recheck_native_source(command: ContractReviewCommand) -> str:
-    """Verify the persisted source against current metadata without writing back."""
+async def resolve_native_source_context(
+    actor: str, session_id: str | None, *, expected_project: str | None = None,
+) -> str:
+    """Resolve the current project of an owned, active session in the bound tenant."""
     from jiuwenswarm.server.runtime.session import lifecycle, session_metadata
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
 
-    session_id, actor = command.session_id, command.actor_id
-    project = command.target.get("project") if isinstance(command.target, Mapping) else None
     tenant_user = TenantContext.current_user_id()
-    if (not _session(session_id) or not _text(actor, 256) or not _text(project, 256)
+    if (session_id is None or not _session(session_id) or not _text(actor, 256)
             or (tenant_user and tenant_user != actor)):
         raise SourceForbidden("Invalid contract review source")
 
@@ -157,17 +157,35 @@ async def recheck_native_source(command: ContractReviewCommand) -> str:
 
     try:
         metadata = await asyncio.to_thread(read_metadata)
-    except (OSError, ValueError, lifecycle.LifecycleError):
-        raise SourceForbidden("Contract review source unavailable") from None
+    except SourceForbidden:
+        raise
+    except lifecycle.LifecycleError as exc:
+        if exc.code == "BAD_REQUEST":
+            raise SourceForbidden("Invalid contract review source") from None
+        raise OSError("Unable to read contract review source") from None
+    except (OSError, ValueError):
+        raise OSError("Unable to read contract review source") from None
     if not isinstance(metadata, Mapping) or (
-        metadata.get("user_id") != actor or metadata.get("project_id") != project
-        or metadata.get("session_id", session_id) != session_id
+        metadata.get("user_id") != actor or metadata.get("session_id", session_id) != session_id
         or metadata.get("archived") or metadata.get("is_archived") or metadata.get("archive_time")
         or metadata.get("archived_at") or metadata.get("status") == "archived"
         or metadata.get("execution_blocked") or metadata.get("metadata_corrupted")
     ):
         raise SourceForbidden("Contract review source unavailable")
+    project = metadata.get("project_id")
+    if not _text(project, 256) or (expected_project is not None and project != expected_project):
+        raise SourceForbidden("Contract review source unavailable")
     return project
+
+
+async def recheck_native_source(command: ContractReviewCommand) -> str:
+    """Verify the persisted source against current metadata without writing back."""
+    from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
+
+    project = command.target.get("project") if isinstance(command.target, Mapping) else None
+    if not _text(project, 256):
+        raise SourceForbidden("Invalid contract review source")
+    return await resolve_native_source_context(command.actor_id, command.session_id, expected_project=project)
 
 
 async def authorize_native_intake(command: ContractReviewCommand, signing_key: bytes) -> str:
