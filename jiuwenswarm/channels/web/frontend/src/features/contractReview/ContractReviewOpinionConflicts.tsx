@@ -430,7 +430,11 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
                                 : `contract-review-conflict-${decision}-${conflict.digest}`}
                               onClick={() => {
                                 if (busy.current) return;
-                                setChoice({ digest: conflict.digest, decision });
+                                setChoice({
+                                  digest: conflict.digest,
+                                  decision,
+                                  revision: ready.currentRevision,
+                                });
                               }}
                             >
                               {t(`${copy}.${decision}`)}
