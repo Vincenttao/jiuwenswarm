@@ -1570,7 +1570,14 @@ async def _runtime_contract_review_supplement_decision(
             await recheck_native_source(command)
             status = result if isinstance(result, int) else result.status_code
             if status == 409:
-                return respond({"code": "SUPPLEMENT_DECISION_CONFLICT"}, 409)
+                try:
+                    conflict = result.json() if not isinstance(result, int) else None
+                except (ValueError, RecursionError):
+                    conflict = None
+                code = "SUPPLEMENT_DECISION_CONFLICT"
+                if isinstance(conflict, dict) and conflict.get("code") == "SUBMISSION_ALREADY_DECIDED":
+                    code = "SUBMISSION_ALREADY_DECIDED"
+                return respond({"code": code}, 409)
             receipt = _native_review_execution_body(result)
             if receipt == 404:
                 return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
