@@ -728,7 +728,9 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         }
 
         const firstSnapshot = snapshot === null;
-        snapshot = readSnapshot(value, unavailable);
+        // A tagged snapshot seeds the ordered feed; an untagged one keeps the legacy poll.
+        rawSnapshot = readFeedSnapshot(value) ?? null;
+        snapshot = readSnapshot(rawSnapshot ?? value, unavailable);
         if (firstSnapshot) {
           updateStorage((ids) => [...ids, ...receipts.keys()]);
           for (const [id, receipt] of receipts) void poll(id, receipt);
