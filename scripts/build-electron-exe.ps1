@@ -43,6 +43,11 @@ $env:PROCESSOR_ARCHITECTURE = "AMD64"
 # 覆盖构建通过 UV_PROJECT_ENVIRONMENT 切换到独立测试 venv，结束后精确还原。
 $PreviousUvProjectEnvironment = $env:UV_PROJECT_ENVIRONMENT
 $UvProjectEnvironmentOverridden = $false
+# 覆盖构建的隔离用户数据根同样只作用于构建进程，结束后逐项精确还原。
+$PreviousDataDir = $env:JIUWENSWARM_DATA_DIR
+$PreviousHome = $env:JIUWENSWARM_HOME
+$PreviousDataLayout = $env:JIUWENSWARM_DATA_LAYOUT
+$GatewayWheelDataOverridden = $false
 
 try {
 
