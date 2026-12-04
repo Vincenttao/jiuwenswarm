@@ -150,6 +150,14 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
   );
 }
 
+const specialtyKeys = new Map([
+  ['legal', 'contractReview.specialty.legal'],
+  ['finance', 'contractReview.specialty.finance'],
+  ['structure', 'contractReview.specialty.structure'],
+  ['cost', 'contractReview.specialty.cost'],
+  ['construction-management', 'contractReview.specialty.construction-management'],
+]);
+
 function ReviewCard({ card, sessionId, request, onRemove }: {
   card: PlanRef;
   sessionId: string;
@@ -222,6 +230,9 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       data-testid="contract-review-card"
       data-variant={messageId}
     >
+      <p className="text-text-muted" data-testid="contract-review-revision">
+        {t('contractReview.revision', { rev })}
+      </p>
       <Button
         size="sm"
         loading={state.kind === 'loading'}
@@ -241,18 +252,22 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
           <div>
             <h3 className="font-semibold" data-testid="contract-review-specialists-label">{t('contractReview.specialists')}</h3>
             <ul className="space-y-2" data-testid="contract-review-specialists">
-              {plan.members.map((member) => (
-                <li key={member.specialty} data-testid="contract-review-specialist" data-variant={member.specialty}>
-                  <p className="font-medium">{member.specialty}: {member.selectedExpert ?? t('contractReview.unassigned')}</p>
-                  {member.reason && <p className="whitespace-pre-wrap text-text-muted">{member.reason}</p>}
-                  {member.evidence.map(({ page, quote }, index) => (
-                    <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
-                      {page !== null && <p>{t('contractReview.page', { page })}</p>}
-                      <p className="whitespace-pre-wrap">{quote}</p>
-                    </blockquote>
-                  ))}
-                </li>
-              ))}
+              {plan.members.map((member) => {
+                const specialtyKey = specialtyKeys.get(member.specialty);
+                const specialty = specialtyKey ? t(specialtyKey) : member.specialty;
+                return (
+                  <li key={member.specialty} data-testid="contract-review-specialist" data-variant={member.specialty}>
+                    <p className="font-medium">{specialty}: {member.selectedExpert ?? t('contractReview.unassigned')}</p>
+                    {member.reason && <p className="whitespace-pre-wrap text-text-muted">{member.reason}</p>}
+                    {member.evidence.map(({ page, quote }, index) => (
+                      <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
+                        {page !== null && <p>{t('contractReview.page', { page })}</p>}
+                        <p className="whitespace-pre-wrap">{quote}</p>
+                      </blockquote>
+                    ))}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>
