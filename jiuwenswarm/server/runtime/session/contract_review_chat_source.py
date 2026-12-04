@@ -24,7 +24,7 @@ from jiuwenswarm.server.runtime.session.contract_review_commands import (
 _MAX_FILES = 8
 _MAX_CONTENT = 32_768
 _TOKEN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
-_ROLES = ("contract", "supporting")
+_ROLES = ("contract", "bill-of-quantities")
 
 
 def _text(value: Any, limit: int) -> bool:
