@@ -70,10 +70,8 @@ def public_review_event_page(
             if item["sequence"] in page
         }
         for sequence in sequences:
-            event = {"sequence": sequence}
-            if sequence in current:
-                event["entity"] = current[sequence]
-            events.append(event)
+            entity = current.get(sequence)
+            events.append({"sequence": sequence} if entity is None else {"sequence": sequence, "entity": entity})
     return {
         "after": query.after, "nextSequence": query.after if reset else end,
         "highSequence": high, "viewTag": tag, "resetRequired": reset, "events": events,
