@@ -18,8 +18,8 @@ const i18n = createInstance();
 await i18n.init({ lng: 'zh', resources: { zh: { translation: JSON.parse(readFileSync('src/i18n/locales/zh.json')) } } });
 const outfile = 'node_modules/.cache/native-contract-review/timeline.mjs';
 await build({ entryPoints: ['./src/features/contractReview/ContractReviewTimeline.tsx'], bundle: true,
-  packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile, loader: { '.css': 'empty' } });
-const { ContractReviewTimeline } = await import(new URL(`../${outfile}`, import.meta.url));
+  packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile, loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' } });
+const { ContractReviewTimeline, ContractReviewMembers } = await import(new URL(`../${outfile}`, import.meta.url));
 
 const messageId = 'a'.repeat(32);
 const digest = 'b'.repeat(64);
@@ -35,14 +35,16 @@ const plan = { planId: 'p1', rev: 2, digest, instruction: '核对第二期付款
   { specialty: 'legal', selectedExpert: 'legal-1', requiredByPolicy: true, reason: '支付条件待核对', evidence: [] },
 ] };
 
-async function mount(request) {
+async function mount(request, showMembers = false) {
   const container = document.body.appendChild(document.createElement('div'));
   const root = createRoot(container);
   return {
     container,
     async render(sessionId, connected = true) {
       await act(async () => root.render(createElement(I18nextProvider, { i18n },
-        createElement(ContractReviewTimeline, { sessionId, connected, request }))));
+        createElement('div', null,
+          createElement(ContractReviewTimeline, { sessionId, connected, request }),
+          showMembers && createElement(ContractReviewMembers, { sessionId })))));
     },
     async click(id) {
       const button = container.querySelector(`[data-testid="${id}"]`);
@@ -314,4 +316,59 @@ test('pending clause decisions use explicit inclusion or omission', async () => 
       action: 'remove', specialty: 'cost', reason: '本次付款争议已有财务负责' });
     assert.ok(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`));
   } finally { await view.close(); }
+});
+
+test('the native member area opens the correct expert when two batches use the same specialty', async () => {
+  assert.equal(typeof ContractReviewMembers, 'function');
+  const secondId = 'c'.repeat(32);
+  const batches = [
+    { runId: 'run-12', memberId: 'member-12', messageId, planId: 'p1', specialty: 'legal', expert: 'legal-1' },
+    { runId: 'run-23', memberId: 'member-23', messageId: secondId, planId: 'p2', specialty: 'legal', expert: 'legal-1' },
+  ];
+  const secondCard = { ...planCard, entity_id: 'i2:plan:2', sequence: 3,
+    payload: { messageId: secondId, intakeId: 'i2', planId: 'p2', rev: 2 } };
+  const recovered = {
+    highSequence: 7,
+    cards: [planCard, secondCard],
+    members: [coordinator, ...batches.map((payload, index) => ({
+      kind: 'member', entity_id: `${payload.runId}:${payload.memberId}`, version: 1, sequence: 4 + index, payload,
+    }))],
+    tasks: batches.map((payload, index) => ({
+      kind: 'task', entity_id: `${payload.runId}:${payload.memberId}`, version: 1, sequence: 6 + index,
+      payload: { ...payload, state: 'PENDING_DISPATCH' },
+    })),
+  };
+  const view = await mount(async (method, params) => {
+    assert.equal(method, 'contract_review.snapshot');
+    return params.session_id === 'original' ? recovered : empty;
+  }, true);
+  try {
+    await view.render('original');
+    const memberArea = view.container.querySelector('[data-testid="contract-review-members"]');
+    assert.ok(memberArea);
+    const row = (memberId) => memberArea.querySelector(`[data-testid="team-area-member-item"][data-variant="${memberId}"]`);
+    assert.ok(row('review-coordinator'));
+    assert.ok(row('run-12:member-12'));
+    assert.ok(row('run-23:member-23'));
+    await act(async () => row('run-23:member-23').click());
+    const detail = memberArea.querySelector('[data-testid="contract-review-member-detail"]');
+    assert.match(detail.textContent, /run-23/);
+    assert.match(detail.textContent, /待派单/);
+    assert.doesNotMatch(detail.textContent, /run-12/);
+    await act(async () => row('review-coordinator').click());
+    assert.match(detail.textContent, /Agent-Hub/);
+    await view.render('other');
+    assert.equal(view.container.querySelector('[data-testid="contract-review-members"]'), null);
+    await view.render('original');
+    assert.equal(view.container.querySelector('[data-testid="contract-review-member-detail"]'), null);
+    await view.render('original', false);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-members"]'), null);
+  } finally { await view.close(); }
+});
+
+test('the native ToolPanel exposes the contract review roster for an ordinary chat', () => {
+  const panel = readFileSync('src/components/ToolPanel/index.tsx', 'utf8');
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.match(panel, /<ContractReviewMembers\s+sessionId=\{resolvedSessionId\}/);
+  assert.match(app, /useContractReviewRoster\(sessionId\)/);
 });
