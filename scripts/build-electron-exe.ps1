@@ -1124,6 +1124,10 @@ if ($FrontendOnly) {
     $InstallerFileName = $BuildSetupFilename
 }
 $InstallerPath = Join-Path $ProjectRoot "dist\$InstallerFileName"
+if ($GatewayWheelOverride) {
+    # 覆盖构建的安装包同样写在独立测试子目录，不覆盖正式安装包。
+    $InstallerPath = Join-Path $DistributionRoot $InstallerFileName
+}
 if (Test-Path -LiteralPath $InstallerPath) {
     Remove-Item -LiteralPath $InstallerPath -Force
 }
