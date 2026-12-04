@@ -463,6 +463,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             step = {"seq": 2, "stepId": "read", "kind": "tool", "phase": "end", "toolName": "read_material",
                     "inputRefs": ["C1@V1:1"], "safeError": "public summary"}
             revoked = False
+            wrong_evidence_page = False
             calls = []
 
             def upstream(request):
@@ -488,7 +489,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 if tail == "members/legal-1/attempts/1/steps/2/evidence":
                     if revoked or request.url.params.get("ref") != "C1@V1:1":
                         return httpx.Response(404, json={"detail": "private material identity"})
-                    return httpx.Response(200, json={"materialId": "C1", "version": 1, "page": 1,
+                    return httpx.Response(200, json={"materialId": "C1", "version": 1,
+                                                     "page": 2 if wrong_evidence_page else 1,
                                                      "text": "引用中的付款条件", "private": "storage-path"})
                 self.assertEqual("members/legal-1/attempts/1/steps/2", tail)
                 if revoked == "unavailable-body":
@@ -544,6 +546,11 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual({"materialId": "C1", "version": 1, "page": 1, "text": "引用中的付款条件"},
                                          opened.json()["data"]["view"])
                         self.assertNotIn("storage-path", opened.text)
+                        wrong_evidence_page = True
+                        mismatched = await client.get(route + "/evidence", params=citation, headers=headers)
+                        self.assertEqual(503, mismatched.status_code)
+                        self.assertNotIn("引用中的付款条件", mismatched.text)
+                        wrong_evidence_page = False
                         copied = await client.get(route + "/evidence", params=citation,
                                                   headers={**headers, "x-session-id": "copied"})
                         self.assertEqual(404, copied.status_code)
