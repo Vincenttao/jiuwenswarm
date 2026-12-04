@@ -1098,11 +1098,13 @@ for (const [code, reason] of [
   test(`a blocked ${code} selection refreshes in the same chat and requires explicit confirmation`, async () => {
     const updates = [];
     const next = { ...plan, rev: 3, digest: 'c'.repeat(64), catalogVersion: 'catalog-2',
+      additions: [{ specialty: 'cost', candidates: [{ id: 'cost-2', eligible: true }] }],
       members: [plan.members[0], { ...plan.members[1], selectedExpert: 'legal-2' }] };
     const view = await mount(async (method, params) => {
       if (method === 'contract_review.snapshot') return snapshot;
       if (method === 'contract_review.plan') return {
-        messageId, status: 'plan_ready', plan: { ...plan, catalogVersion: 'catalog-1' },
+        messageId, status: 'plan_ready', plan: { ...plan, catalogVersion: 'catalog-1',
+          additions: [{ specialty: 'cost', candidates: [{ id: 'cost-1', eligible: true }] }] },
       };
       updates.push([method, params]);
       if (method === 'contract_review.refresh') return { messageId, status: 'plan_ready', plan: next };
@@ -1127,6 +1129,8 @@ for (const [code, reason] of [
       assert.ok(changes);
       assert.match(changes.textContent, /legal-1.*legal-2/);
       assert.match(changes.textContent, /catalog-1.*catalog-2/);
+      assert.match(changes.textContent, /cost-1/);
+      assert.match(changes.textContent, /cost-2/);
       assert.doesNotMatch(view.container.textContent, /run-new/);
       await view.click(`contract-review-confirm-${messageId}`);
       assert.deepEqual(updates[2],
