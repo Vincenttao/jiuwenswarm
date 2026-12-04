@@ -21,6 +21,8 @@ export interface FeedEntity {
 
 export interface FeedSnapshot {
   viewTag: string;
+  // Highest sequence the entity set is complete through. A server snapshot uses its watermark; a
+  // persisted batch snapshot keeps the applied cursor so a restart cannot skip undelivered events.
   highSequence: number;
   cards: FeedEntity[];
   members: FeedEntity[];
