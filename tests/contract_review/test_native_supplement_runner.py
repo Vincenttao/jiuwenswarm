@@ -10,9 +10,13 @@ from jiuwenswarm.server.runtime.session.contract_review_commands import Contract
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lose_upload_response", [True, False])
+@pytest.mark.parametrize(("lose_upload_response", "usage", "final_usage"), [
+    (True, "attachment", "attachment"),
+    (False, "attachment", "attachment"),
+    (True, "pending", "revision"),
+])
 async def test_recovers_committed_upload_after_the_current_request_disappears(
-    tmp_path: Path, lose_upload_response: bool,
+    tmp_path: Path, lose_upload_response: bool, usage: str, final_usage: str,
 ):
     from jiuwenswarm.server.runtime.session.contract_review_supplement_runner import NativeSupplementRunner
 
@@ -32,11 +36,13 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(
     target = {"project": "bridge", "replyTo": "supplement-" + "b" * 64, "sourceMessageId": origin.message_id,
               "planId": "p1", "planRev": 2, "runId": "run-1", **requested}
     file_ref = "c" * 64
-    message = {"content": "补交进度表", "usageDecision": "attachment",
+    message = {"content": "补交进度表", "usageDecision": usage,
                "files": [{"fileRef": file_ref, "filename": f"review-{file_ref}.pdf", "role": "schedule"}]}
     command = store.submit("desktop", "alice", "original", "supp-1", "supplement", message, target)
     pdf = b"%PDF-1.7\nsource session schedule"
-    receipt = {"submissionId": "accepted-1", "usageDecision": "attachment", "operationKey": "same-task-resume"}
+    receipt = {"submissionId": "accepted-1", "usageDecision": final_usage}
+    if final_usage == "attachment":
+        receipt["operationKey"] = "same-task-resume"
     committed = False
     stale_message_id = None
     body_reads = 0
@@ -91,7 +97,7 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(
         assert request.headers["x-expert-attempt"] == "1"
         assert request.headers["x-supplement-request"] == "req-1"
         assert request.headers["x-material-role"] == "schedule"
-        assert request.headers["x-usage-decision"] == "attachment"
+        assert request.headers["x-usage-decision"] == usage
         assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
         assert b'Content-Disposition: form-data; name="file";' in await request.aread()
         assert pdf in (await request.aread())
