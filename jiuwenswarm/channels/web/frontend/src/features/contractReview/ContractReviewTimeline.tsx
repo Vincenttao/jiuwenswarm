@@ -16,7 +16,7 @@ import {
   startContractReviewFeed,
   type ContractReviewFeed,
   type FeedSnapshot,
-} from './contractReviewFeed';
+} from './contractReviewEventFeed';
 import { isReviewMaterialRole, type ReviewRequest } from './contractReviewPdf';
 import {
   publishContractReviewRoster,
