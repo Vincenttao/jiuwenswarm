@@ -1524,6 +1524,98 @@ async def _forward_native_review_plan_edit(
     return _NATIVE_REVIEW_UNAVAILABLE, 503
 
 
+def _parse_native_review_refresh(raw: bytes) -> tuple[str, int]:
+    """Accept only the plan identity the caller holds and the revision it still shows."""
+    body = json.loads(raw.decode("utf-8"), object_pairs_hook=_confirmation_json_object)
+    if not isinstance(body, dict) or body.keys() != {"planId", "rev"}:
+        raise ValueError("Invalid plan refresh fields")
+    plan_id, expected_rev = body["planId"], body["rev"]
+    # Java builds the successor from this revision, so one int of headroom stays free.
+    if (not isinstance(plan_id, str) or not plan_id.strip()
+            or type(expected_rev) is not int or not 1 <= expected_rev < _NATIVE_REVIEW_MAX_JAVA_INT):
+        raise ValueError("Invalid plan refresh identity or revision")
+    plan_id.encode("utf-8")
+    return plan_id, expected_rev
+
+
+def _native_review_plan_digest(plan: Any) -> bool:
+    """Check the canonical digest with the same rule as the plan read."""
+    digest = plan.get("digest") if isinstance(plan, dict) else None
+    if not isinstance(digest, str) or len(digest) != 64:
+        return False
+    return all(char in "0123456789abcdef" for char in digest)
+
+
+def _native_review_refusal_code(result: Any) -> str | None:
+    """Read only the machine-readable refusal code; Java detail text never travels."""
+    try:
+        body = result.json()
+    except (ValueError, RecursionError, AttributeError):
+        return None
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
+async def _refresh_native_review_plan(
+    agent_request: AgentRequest, command: Any, requested_plan: str, expected_rev: int,
+) -> JSONResponse:
+    """Rebuild one plan upstream and read back only its strictly newer canonical revision."""
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_intake_binding
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    binding = native_intake_binding(command)
+    if binding is None:
+        return respond({"code": "PLAN_NOT_READY"}, 409)
+    _, intake, plan_id, receipt_rev = binding
+    if requested_plan != plan_id:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    # A caller below its own receipt holds nothing Java may rebuild from.
+    if expected_rev < receipt_rev:
+        return respond({"code": "REVISION_CONFLICT"}, 409)
+
+    try:
+        with bind_control_tenant(agent_request):
+            # The source can be archived or rebound before Java writes anything.
+            await recheck_native_source(command)
+            result = await _request_native_review_plan(command, plan_id, refresh=expected_rev)
+            status = result if isinstance(result, int) else result.status_code
+            if status in (401, 403, 404):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if status == 400:
+                return respond({"code": "INVALID_REQUEST"}, 400)
+            if status == 409 and _native_review_refusal_code(result) != "REVISION_CONFLICT":
+                # Only the exact stale-revision refusal is recoverable; keep the rest opaque.
+                return respond({"code": "REFRESH_CONFLICT"}, 409)
+            if status not in (200, 201, 409):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+            # A 409 also covers a committed refresh whose acknowledgement was lost.
+            latest = await _request_native_review_plan(command, plan_id)
+            read_status = latest if isinstance(latest, int) else latest.status_code
+            if read_status in (401, 403, 404):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if read_status != 200:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            plan = json.loads(latest.content, object_pairs_hook=_confirmation_json_object)
+            current = _native_review_receipt_plan(plan)
+            if (current is None or current[0] != plan_id or current[1] <= expected_rev
+                    or plan.get("intakeId") != intake or not _native_review_plan_digest(plan)):
+                # Never guess a successor: an unmoved or foreign plan stays a conflict.
+                return respond({"code": "REVISION_CONFLICT"}, 409)
+            await recheck_native_source(command)
+        # The confirmation proof is host-only; the caller sees the allowlisted plan.
+        plan.pop("confirmation", None)
+        return respond({"messageId": command.message_id, "status": "plan_ready", "plan": plan})
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, ValueError, RecursionError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+
+
 async def _runtime_contract_review_plan(
     request: Request, agent_request: AgentRequest, message_id: str,
 ) -> JSONResponse:
