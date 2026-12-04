@@ -250,6 +250,17 @@ function RosterList({ sessionId, roster, request }: {
                 sessionId={sessionId}
                 request={request}
               />
+              {/* Only a pending owner review needs both signed opinions; the key drops stale reads. */}
+              <ContractReviewOpinionConflicts
+                key={JSON.stringify([
+                  'conflicts', sessionId, selected.messageId, selected.runId, selected.memberId,
+                  selected.activity?.attempt, selected.activity?.opinion?.revision,
+                  selected.activity?.opinion?.state,
+                ])}
+                sessionId={sessionId}
+                expert={selected}
+                request={request}
+              />
               {/* The drawer only retries the attempt the roster currently reports as failed. */}
               <ContractReviewMemberRetry
                 key={JSON.stringify([
