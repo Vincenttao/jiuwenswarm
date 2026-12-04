@@ -29,6 +29,7 @@ class NativeChatSourceTest(unittest.IsolatedAsyncioTestCase):
                 await admit_native_chat(request, store, "desktop", lambda _: metadata)
             self.assertIsNone(store.claim(now=10, lease_seconds=5))
             request.user_id = "owner"
+            request.params["contract_review"]["project"] = "client-selected-project"
             first = await admit_native_chat(request, store, "desktop", lambda _: metadata)
             replay = await admit_native_chat(request, store, "desktop", lambda _: metadata)
             self.assertEqual(first.message_id, replay.message_id)
@@ -53,6 +54,10 @@ class NativeChatSourceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(data, b"".join([chunk async for chunk in stream]))
                 with self.assertRaises(PermissionError):
                     await open_native_upload(command, "../other.pdf")
+                command.message["files"].append({"fileRef": "other", "filename": "../private.pdf", "role": "contract"})
+                with self.assertRaises((ValueError, PermissionError)):
+                    stream = await open_native_upload(command, "other")
+                    _ = [chunk async for chunk in stream]
                 path.unlink()
                 private = root / "private.pdf"
                 private.write_bytes(b"%PDF-1.7\nprivate")
