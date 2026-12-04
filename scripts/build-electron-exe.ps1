@@ -1095,7 +1095,7 @@ if (-not $InnoSupportsLongPaths) {
     # actionable message. This gate stays after the -SkipInstaller return above:
     # directory-only builds must not resolve a compiler or care about payload
     # path length.
-    $PayloadRoot = Get-InnoSetupSourceRoot -ProjectRoot $ProjectRoot -SourceDir "$BuildDisplayName-Electron"
+    $PayloadRoot = $ElectronAppDir
     $MaxPathViolation = Find-MaxPathViolation -SourceRoot $PayloadRoot
     if ($null -ne $MaxPathViolation) {
         throw (
