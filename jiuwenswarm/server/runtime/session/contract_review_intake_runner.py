@@ -113,7 +113,15 @@ class NativeIntakeRunner:
                 raise
             receipt = {"code": "FORBIDDEN"}
         else:
-            receipt = await self._run_intake(command, token)
+            try:
+                receipt = await self._run_intake(command, token)
+            except httpx.HTTPStatusError as exc:
+                if host_id is None:
+                    raise
+                terminal = _terminal_upstream_receipt(exc.response)
+                if terminal is None:
+                    raise
+                receipt = terminal
         assert command.lease_token is not None  # claim always sets the token
         return self._store.complete(
             command.message_id, command.lease_token, receipt,
