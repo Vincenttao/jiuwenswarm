@@ -82,6 +82,10 @@
       "inputRefs": "输入引用",
       "outputRefs": "输出引用",
       "noRefs": "没有可查看的输入或输出引用。",
+      "openEvidence": "预览引用原页：{{ref}}",
+      "evidenceTitle": "引用原页预览",
+      "evidenceVersion": "材料版本：{{version}}",
+      "closeEvidence": "关闭原页预览",
       "kind": {
         "tool": "工具",
         "model": "模型",
