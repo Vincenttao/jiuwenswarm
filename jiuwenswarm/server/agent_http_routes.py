@@ -1199,6 +1199,21 @@ def _public_native_review_report(
     return {**public, "opinions": opinions}
 
 
+def _public_native_review_opinion(
+    body: dict[str, Any], member_id: str, attempt: int, revision: int,
+    roster: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    """Check the signed opinion identity before publishing only its findings."""
+    entry = _native_review_report_fields(body, {
+        "member": str, "expert": str, "attempt": int, "revision": int,
+    })
+    if (entry["member"], entry["attempt"], entry["revision"]) != (member_id, attempt, revision):
+        raise ValueError("Native opinion does not match the requested reference")
+    if member_id not in roster or entry["expert"] != roster[member_id][1]:
+        raise ValueError("Native opinion does not match the confirmed roster")
+    return {**entry, "opinion": _public_native_review_findings(body)}
+
+
 async def _runtime_contract_review_execution(
     request: Request, agent_request: AgentRequest, message_id: str, kind: str,
 ) -> JSONResponse:
