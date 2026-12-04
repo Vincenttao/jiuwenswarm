@@ -722,6 +722,12 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           request={request}
         />
       ))}
+      <NativeReviewSupplement
+        cards={snapshot.supplements}
+        sessionId={sessionId}
+        request={view.requestSupplement}
+        canReply={view.canReply}
+      />
     </section>
   );
 }
