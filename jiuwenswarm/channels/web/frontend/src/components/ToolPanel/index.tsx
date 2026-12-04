@@ -869,29 +869,36 @@ export function ToolPanel({
           defaultCollapsed
           autoExpandOnContent
         >
-          <CompactTaskList
-            tasks={subagentTasks}
-            members={[]}
-            hideAssignee
-            maxCollapsedCount={4}
-            expanded={subagentsExpanded}
-            emptyText={t('subagent.empty')}
-            emptyIllustration={emptyMembersIcon}
-            renderStatusIcon={() => null}
-            renderTaskIcon={task => (
-              <TeamMemberAvatar
-                member={task.assignee ?? ''}
-                avatarUrl={subagentRuntime?.subagentsById[task.task_id]?.avatar}
-                alt={task.title ?? ''}
-                className="h-4 w-4 rounded-full shrink-0"
-                imageClassName="rounded-full"
-              />
-            )}
-            onTaskClick={taskId => {
-              setSingleAgentPanelSelectedSubagentId(taskId);
-              expandTo('subagents');
-            }}
-          />
+          {hasReviewMembers && (
+            <div className={subagentCount > 0 ? 'max-h-[40vh] overflow-y-auto border-b border-border pb-2' : undefined}>
+              <ContractReviewMembers sessionId={resolvedSessionId} />
+            </div>
+          )}
+          {subagentCount > 0 && (
+            <CompactTaskList
+              tasks={subagentTasks}
+              members={[]}
+              hideAssignee
+              maxCollapsedCount={4}
+              expanded={subagentsExpanded}
+              emptyText={t('subagent.empty')}
+              emptyIllustration={emptyMembersIcon}
+              renderStatusIcon={() => null}
+              renderTaskIcon={task => (
+                <TeamMemberAvatar
+                  member={task.assignee ?? ''}
+                  avatarUrl={subagentRuntime?.subagentsById[task.task_id]?.avatar}
+                  alt={task.title ?? ''}
+                  className="h-4 w-4 rounded-full shrink-0"
+                  imageClassName="rounded-full"
+                />
+              )}
+              onTaskClick={taskId => {
+                setSingleAgentPanelSelectedSubagentId(taskId);
+                expandTo('subagents');
+              }}
+            />
+          )}
         </CollapsibleSection>
       ),
     },
