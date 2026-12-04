@@ -146,3 +146,73 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     revoked = await client.get(path, headers=headers)
                     self.assertEqual(404, revoked.status_code)
                     self.assertNotIn("P1", revoked.text)
+
+    async def test_only_the_originating_session_can_confirm_a_plan_and_replay_the_java_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            record = store.submit("desktop", "alice", "original", "first", "intake",
+                                  {"content": "核对付款", "files": []}, {"project": "bridge"})
+            digest = "a" * 64
+            confirmation = {"planId": "P1", "rev": 2, "digest": digest}
+            origin = {"user_id": "alice", "project_id": "bridge"}
+            requests = []
+            receipt = {"runId": "run-1", "memberIds": ["legal-1", "finance-1"]}
+            project_access = True
+
+            def java_confirm(request):
+                self.assertEqual("POST", request.method)
+                self.assertEqual("/v1/projects/bridge/plans/P1/confirm", request.url.path)
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                body = json.loads(request.content)
+                self.assertEqual({"rev", "digest"}, set(body))
+                requests.append(body)
+                if not project_access:
+                    return httpx.Response(403, json={"code": "FORBIDDEN", "message": "private details"})
+                if body != {"rev": 2, "digest": digest}:
+                    return httpx.Response(409, json={"code": "REVISION_CONFLICT", "message": "private details"})
+                replay = requests.count(body) > 1
+                return httpx.Response(200 if replay else 201, json=dict(receipt, replay=replay, token="private"))
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            path = f"/api/v1/contract-review/commands/{record.message_id}/confirm"
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(java_confirm)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", return_value=origin), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        no_token = {key: value for key, value in headers.items() if key != "x-jiuwen-gateway-internal"}
+                        self.assertEqual(403, (await client.post(path, headers=no_token, json=confirmation)).status_code)
+                        self.assertEqual(409, (await client.post(path, headers=headers, json=confirmation)).status_code)
+                        claimed = store.claim(now=10, lease_seconds=5)
+                        self.assertTrue(store.complete(record.message_id, claimed.lease_token, confirmation, now=11))
+                        copied = dict(headers, **{"x-session-id": "another"})
+                        self.assertEqual(404, (await client.post(path, headers=copied, json=confirmation)).status_code)
+                        self.assertEqual(404, (await client.post(path, headers=headers,
+                                                                json=dict(confirmation, planId="P2"))).status_code)
+                        self.assertEqual(400, (await client.post(path, headers=headers,
+                                                                json=dict(confirmation, rev=True))).status_code)
+                        self.assertEqual([], requests)
+                        stale = await client.post(path, headers=headers, json=dict(confirmation, rev=1))
+                        self.assertEqual(409, stale.status_code, stale.text)
+                        self.assertEqual("REVISION_CONFLICT", stale.json()["data"]["code"])
+                        self.assertNotIn("private", stale.text)
+                        for status, replay in ((201, False), (200, True)):
+                            response = await client.post(path, headers=headers, json=confirmation)
+                            self.assertEqual(status, response.status_code, response.text)
+                            self.assertEqual("no-store", response.headers["cache-control"])
+                            self.assertEqual(dict(receipt, replay=replay, messageId=record.message_id),
+                                             response.json()["data"])
+                        project_access = False
+                        self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
+                        self.assertEqual(4, len(requests))
+                        origin["project_id"] = "withdrawn"
+                        self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
+                        self.assertEqual(4, len(requests))
