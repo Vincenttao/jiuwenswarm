@@ -10,6 +10,13 @@
     "open": "查看会审方案",
     "revision": "第 {{rev}} 版",
     "reportPublished": "报告已发布",
+    "report": {
+      "open": "查看报告详情",
+      "close": "关闭报告详情",
+      "loading": "正在读取报告详情…",
+      "unavailable": "报告当前不可查看",
+      "requiresReview": "复核中"
+    },
     "instruction": "原始指令",
     "specialists": "会审专家",
     "roster": {
