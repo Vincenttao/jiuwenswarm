@@ -130,7 +130,8 @@ def _parse_confirmation(
         if reports.setdefault(revision, report_digest) != report_digest:
             return None
     requests = _parse_supplement_requests(source.get("supplementRequests"), seen)
-    return NativeConfirmation(run_id, rev, confirmed, reports, requests)
+    decisions = _parse_supplement_decisions(source.get("supplementDecisions", []), seen)
+    return NativeConfirmation(run_id, rev, confirmed, reports, requests, decisions)
 
 
 async def recover_native_confirmation(
