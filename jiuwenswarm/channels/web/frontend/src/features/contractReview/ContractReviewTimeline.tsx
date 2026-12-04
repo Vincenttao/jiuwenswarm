@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button/Button';
+import { Textarea } from '../../components/ui/Textarea/Textarea';
 
 type ReviewRequest = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
