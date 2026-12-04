@@ -301,5 +301,41 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0.6)
                         self.assertEqual(published, snapshot("original"))
                         plans["p1"]["confirmation"]["reports"] = [{"revision": 1, "digest": "c" * 64}]
+                        finance = {"memberId": "m-2-finance", "attempt": 1, "requestId": "request-2",
+                                   "role": "bill-of-quantities"}
+                        plans["p2"]["confirmation"]["supplementRequests"] = [dict(finance, private="do-not-store")]
+                        plans["p3"]["confirmation"]["supplementRequests"] = [
+                            dict(finance, memberId="m-3-finance", requestId="other-run"),
+                        ]
+
+                        def requests(view):
+                            return [card for card in view["cards"] if card["payload"].get("type") == "supplement-request"]
+
+                        # A chat-independent consumer projects a late request into the original session.
+                        async with asyncio.timeout(5):
+                            while not requests(snapshot("original")):
+                                await asyncio.sleep(0.02)
+                        durable = snapshot("original")
+                        waiting, = requests(durable)
+                        self.assertRegex(waiting["entity_id"], r"^supplement-[0-9a-f]{64}$")
+                        self.assertEqual({
+                            "type": "supplement-request", "messageId": plans["p2"]["confirmation"]["messageId"],
+                            "planId": "p2", "planRev": 2, "runId": "run-2", **finance,
+                        }, waiting["payload"])
+                        available = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, available.status_code, available.text)
+                        self.assertEqual([waiting], requests(available.json()["data"]))
+                        self.assertFalse(requests(snapshot("other")))
+                        self.assertNotIn("do-not-store", available.text)
+                        self.assertEqual(published["highSequence"] + 1, durable["highSequence"])
+                        await asyncio.sleep(0.65)
+                        self.assertEqual(durable, snapshot("original"))
+
+                        plans["p2"]["confirmation"]["supplementRequests"] = []
+                        closed = await client.get(snapshot_url, headers=headers)
+                        self.assertEqual(200, closed.status_code, closed.text)
+                        self.assertFalse(requests(closed.json()["data"]))
+                        self.assertEqual([waiting], requests(snapshot("original")))
+
                         unauthorized.add("p1")
                         self.assertEqual(404, (await client.get(snapshot_url, headers=headers)).status_code)
