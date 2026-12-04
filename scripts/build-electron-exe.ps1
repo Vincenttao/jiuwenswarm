@@ -571,21 +571,10 @@ Write-Host "Test: $Test  FrontendOnly: $FrontendOnly`n" -ForegroundColor Gray
 # ── 1. Install Python dependencies ────────────────────────────────────────────
 if (-not $FrontendOnly) {
     Write-Host "`n[1/6] Installing Python dependencies for Windows x64..." -ForegroundColor Yellow
-    if ($GatewayWheelOverride) {
-        # AC19–22：本地测试用 Gateway wheel 覆盖。官方 uv.lock 与默认 venv 都不变，
-        # 覆盖发生在一个独立的测试 venv（UV_PROJECT_ENVIRONMENT 指向仓库内固定
-        # 路径），并由下面同一条 --locked 同步创建，因此依赖仍严格来自锁文件。
-        $env:UV_PROJECT_ENVIRONMENT = $GatewayWheelVenvPath
-        $UvProjectEnvironmentOverridden = $true
-        Write-Host "[gateway-wheel] Isolated test venv: $GatewayWheelVenvPath" -ForegroundColor Yellow
-    }
+    # 官方依赖同步保持原样：默认 .venv 仍严格按 uv.lock 产出（步骤 5 绑定的
+    # uv 运行时也取自这里）；覆盖构建随后再额外准备一个独立测试 venv。
     uv sync --locked --extra dev --extra cua --python-platform x86_64-pc-windows-msvc
-    if ($LASTEXITCODE -ne 0) {
-        if ($GatewayWheelOverride) {
-            throw "Locked dependency sync for the isolated Gateway wheel test venv failed."
-        }
-        exit $LASTEXITCODE
-    }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($GatewayWheelOverride) {
         # venv 解释器交给 uv 自己解析，避免硬编码 Scripts\python.exe 的路径假设。
         $VenvPythonOutput = & uv run --no-sync python -c "import sys; print(sys.executable)"
