@@ -449,6 +449,8 @@ const specialtyKeys = new Map([
   ['construction-management', 'contractReview.specialty.construction-management'],
 ]);
 
+const maxEditReasonLength = 1000;
+
 function ReviewCard({ card, sessionId, request, onRemove }: {
   card: PlanRef;
   sessionId: string;
@@ -457,62 +459,128 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
 }) {
   const { t } = useTranslation();
   const [state, setState] = useState<CardState>({ kind: 'closed' });
+  const [edit, setEdit] = useState<PlanEdit | null>(null);
   const busy = useRef(false);
-  const { messageId, planId, rev } = card;
+  const { messageId, planId } = card;
   const plan = state.kind === 'open' || state.kind === 'accepted' ? state.plan : null;
+  const pending = state.kind === 'open' && state.pending;
+  const failed = state.kind === 'open' && state.failed;
   const digest = plan?.digest;
   const validDigest = typeof digest === 'string' && digest.length === 64 && /^[0-9a-f]{64}$/.test(digest);
   const missingSpecialist = plan && (!plan.members.length || plan.members.some((member) => !member.selectedExpert));
+  const editedMember = edit && plan?.members.find((member) => member.specialty === edit.specialty);
+  const editCandidates = (edit?.action === 'add'
+    ? plan?.additions.find((addition) => addition.specialty === edit.specialty)?.candidates
+    : editedMember?.candidates) ?? [];
+  const reason = edit?.reason.trim() ?? '';
+  const canSave = Boolean(edit && reason && reason.length <= maxEditReasonLength && (
+    edit.action === 'remove' ? editedMember?.requiredByPolicy === false : editCandidates.includes(edit.expert)
+  ));
+
+  function specialtyLabel(specialty: string) {
+    const key = specialtyKeys.get(specialty);
+    return key ? t(key) : specialty;
+  }
+
+  function handlePlanFailure(value: unknown): boolean {
+    if (isUnavailable(value)) {
+      onRemove();
+      return true;
+    }
+    const result = record(value);
+    if (isConflict(result?.code) || isConflict(record(result?.error)?.code)) {
+      setEdit(null);
+      setState({ kind: 'conflict' });
+      return true;
+    }
+    return false;
+  }
 
   async function openPlan() {
     if (busy.current || plan) return;
     busy.current = true;
     setState({ kind: 'loading' });
     try {
-      const result = record(await request('contract_review.status', { session_id: sessionId, messageId }));
-      const details = record(result?.plan);
-      if (result?.messageId !== messageId || !details || details.planId !== planId || details.rev !== rev) {
-        setState({ kind: 'conflict' });
-        return;
-      }
-      const shownPlan = readPlan(details);
-      if (!shownPlan) {
-        setState({ kind: 'error' });
-      } else if (nonBlank(result.runId)) {
-        setState({ kind: 'accepted', plan: shownPlan, runId: result.runId });
+      const result = await request('contract_review.plan', { session_id: sessionId, messageId });
+      if (!handlePlanFailure(result)) setState(readReadyPlan(result, card, card.rev));
+    } catch (error) {
+      if (!handlePlanFailure(error)) setState({ kind: 'error' });
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  function beginEdit(action: EditAction, specialty: string) {
+    if (busy.current || state.kind !== 'open' || edit) return;
+    setState({ ...state, failed: undefined });
+    setEdit({ action, specialty, expert: '', reason: '' });
+  }
+
+  async function saveEdit() {
+    if (busy.current || state.kind !== 'open' || !edit || !canSave) return;
+    busy.current = true;
+    setState({ ...state, pending: 'revise', failed: undefined });
+    try {
+      const result = await request('contract_review.revise', {
+        session_id: sessionId,
+        messageId,
+        planId,
+        rev: state.plan.rev,
+        action: edit.action,
+        specialty: edit.specialty,
+        reason,
+        ...(edit.action !== 'remove' ? { expert: edit.expert } : {}),
+      });
+      if (handlePlanFailure(result)) return;
+      if (record(result)?.status === 'plan_ready') {
+        const next = readReadyPlan(result, card, state.plan.rev + 1);
+        setEdit(null);
+        // A write may have succeeded even if its reply cannot be used. Reopen before acting again.
+        setState(next.kind === 'error' ? { kind: 'conflict' } : next);
       } else {
-        const needsConfirmation = record(details.assessment)?.needsConfirmation;
-        const hasPendingAssessment = Array.isArray(needsConfirmation) && needsConfirmation.length > 0;
-        setState({ kind: 'open', plan: shownPlan, confirmable: result.status === 'plan_ready' && !hasPendingAssessment });
+        setState({ ...state, pending: undefined, failed: 'revise' });
       }
     } catch (error) {
-      const code = record(error)?.code;
-      if (isAccessError(code)) onRemove();
-      else setState({ kind: isConflict(code) ? 'conflict' : 'error' });
+      if (!handlePlanFailure(error)) setState({ ...state, pending: undefined, failed: 'revise' });
     } finally {
       busy.current = false;
     }
   }
 
   async function confirmPlan() {
-    if (busy.current || state.kind !== 'open' || !state.confirmable || !validDigest || missingSpecialist) return;
+    if (busy.current || edit || state.kind !== 'open' || !state.confirmable || !validDigest || missingSpecialist) return;
     busy.current = true;
-    setState({ ...state, pending: true, failed: false });
+    setState({ ...state, pending: 'confirm', failed: undefined });
     try {
-      const result = record(await request('contract_review.confirm', { session_id: sessionId, messageId, planId, rev, digest }));
+      const result = record(await request('contract_review.confirm', {
+        session_id: sessionId, messageId, planId, rev: state.plan.rev, digest,
+      }));
+      if (handlePlanFailure(result)) return;
       if (result?.messageId === messageId && nonBlank(result.runId)) {
         setState({ kind: 'accepted', plan: state.plan, runId: result.runId });
       } else {
-        setState({ ...state, pending: false, failed: true });
+        setState({ ...state, pending: undefined, failed: 'confirm' });
       }
     } catch (error) {
-      const code = record(error)?.code;
-      if (isAccessError(code)) onRemove();
-      else if (isConflict(code)) setState({ kind: 'conflict' });
-      else setState({ ...state, pending: false, failed: true });
+      if (!handlePlanFailure(error)) setState({ ...state, pending: undefined, failed: 'confirm' });
     } finally {
       busy.current = false;
     }
+  }
+
+  function renderEditAction(action: EditAction, specialty: string) {
+    return (
+      <Button
+        key={action === 'add' ? specialty : action}
+        size="sm"
+        variant="quiet"
+        disabled={Boolean(edit || pending)}
+        data-testid={`contract-review-${action}-${specialty}`}
+        onClick={() => beginEdit(action, specialty)}
+      >
+        {t(`contractReview.edit.${action}`, { specialty: specialtyLabel(specialty) })}
+      </Button>
+    );
   }
 
   return (
@@ -522,7 +590,7 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       data-variant={messageId}
     >
       <p className="text-text-muted" data-testid="contract-review-revision">
-        {t('contractReview.revision', { rev })}
+        {t('contractReview.revision', { rev: plan?.rev ?? card.rev })}
       </p>
       <Button
         size="sm"
@@ -543,25 +611,98 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
           <div>
             <h3 className="font-semibold" data-testid="contract-review-specialists-label">{t('contractReview.specialists')}</h3>
             <ul className="space-y-2" data-testid="contract-review-specialists">
-              {plan.members.map((member) => {
-                const specialtyKey = specialtyKeys.get(member.specialty);
-                const specialty = specialtyKey ? t(specialtyKey) : member.specialty;
-                return (
-                  <li key={member.specialty} data-testid="contract-review-specialist" data-variant={member.specialty}>
-                    <p className="font-medium">{specialty}: {member.selectedExpert ?? t('contractReview.unassigned')}</p>
-                    {member.reason && <p className="whitespace-pre-wrap text-text-muted">{member.reason}</p>}
-                    {member.evidence.map(({ page, quote }, index) => (
-                      <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
-                        {page !== null && <p>{t('contractReview.page', { page })}</p>}
-                        <p className="whitespace-pre-wrap">{quote}</p>
-                      </blockquote>
-                    ))}
-                  </li>
-                );
-              })}
+              {plan.members.map((member) => (
+                <li key={member.specialty} data-testid="contract-review-specialist" data-variant={member.specialty}>
+                  <p className="font-medium">
+                    {specialtyLabel(member.specialty)}: {member.selectedExpert ?? t('contractReview.unassigned')}
+                  </p>
+                  {member.reason && <p className="whitespace-pre-wrap text-text-muted">{member.reason}</p>}
+                  {member.evidence.map(({ page, quote }, index) => (
+                    <blockquote key={index} className="mt-1 border-l-2 border-border pl-2 text-text-muted">
+                      {page !== null && <p>{t('contractReview.page', { page })}</p>}
+                      <p className="whitespace-pre-wrap">{quote}</p>
+                    </blockquote>
+                  ))}
+                  {state.kind === 'open' && (member.candidates.length > 0 || !member.requiredByPolicy) && (
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      {member.candidates.length > 0 && renderEditAction('choose', member.specialty)}
+                      {!member.requiredByPolicy && renderEditAction('remove', member.specialty)}
+                    </div>
+                  )}
+                </li>
+              ))}
             </ul>
           </div>
+          {state.kind === 'open' && plan.additions.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {plan.additions.map(({ specialty }) => renderEditAction('add', specialty))}
+            </div>
+          )}
         </div>
+      )}
+      {state.kind === 'open' && edit && (
+        <form
+          className="space-y-2 rounded-lg border border-border p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveEdit();
+          }}
+        >
+          <p className="font-semibold">
+            {t(`contractReview.edit.${edit.action}`, { specialty: specialtyLabel(edit.specialty) })}
+          </p>
+          {edit.action !== 'remove' && (
+            <label className="flex flex-col gap-1">
+              {t('contractReview.edit.expert')}
+              <select
+                className="max-w-full rounded-md border border-border bg-card p-2 text-card-foreground"
+                required
+                disabled={Boolean(pending)}
+                value={edit.expert}
+                data-testid="contract-review-edit-expert"
+                onChange={(event) => setEdit({ ...edit, expert: event.currentTarget.value })}
+              >
+                <option value="" disabled>{t('contractReview.edit.selectExpert')}</option>
+                {editCandidates.map((id) => <option key={id} value={id}>{id}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="flex flex-col gap-1">
+            {t('contractReview.edit.reason')}
+            <Textarea
+              required
+              rows={3}
+              value={edit.reason}
+              maxLength={maxEditReasonLength}
+              disabled={Boolean(pending)}
+              data-testid="contract-review-edit-reason"
+              onChange={(value) => setEdit({ ...edit, reason: value })}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              type="submit"
+              disabled={!canSave || Boolean(pending)}
+              loading={pending === 'revise'}
+              data-testid="contract-review-edit-save"
+            >
+              {t('contractReview.edit.save')}
+            </Button>
+            <Button
+              size="sm"
+              disabled={Boolean(pending)}
+              onClick={() => {
+                if (busy.current) return;
+                setEdit(null);
+                setState({ ...state, failed: undefined });
+              }}
+            >
+              {t('contractReview.edit.cancel')}
+            </Button>
+          </div>
+        </form>
       )}
       {state.kind === 'open' && (missingSpecialist || !validDigest || !state.confirmable) && (
         <p className="text-warn" role="status" data-testid="contract-review-blocked">
@@ -572,7 +713,8 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
         <Button
           variant="primary"
           size="sm"
-          loading={state.pending}
+          loading={pending === 'confirm'}
+          disabled={Boolean(edit || pending)}
           data-testid={`contract-review-confirm-${messageId}`}
           onClick={() => void confirmPlan()}
         >
@@ -582,9 +724,9 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       {state.kind === 'accepted' && (
         <p role="status" data-testid="contract-review-run">{t('contractReview.accepted', { runId: state.runId })}</p>
       )}
-      {(state.kind === 'conflict' || state.kind === 'error' || (state.kind === 'open' && state.failed)) && (
+      {(state.kind === 'conflict' || state.kind === 'error' || failed) && (
         <p className="text-danger" role="alert" data-testid="contract-review-error">
-          {state.kind === 'conflict' ? t('contractReview.conflict') : t('contractReview.error')}
+          {t(state.kind === 'conflict' ? 'contractReview.conflict' : failed === 'revise' ? 'contractReview.edit.error' : 'contractReview.error')}
         </p>
       )}
     </article>
