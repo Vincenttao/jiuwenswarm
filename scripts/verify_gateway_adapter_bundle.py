@@ -174,6 +174,10 @@ def run_isolated(executable: Path, *, require_native_contract_review: bool = Fal
         env.pop(_NATIVE_CONTRACT_REVIEW_ENV, None)
         if require_native_contract_review:
             env[_NATIVE_CONTRACT_REVIEW_ENV] = "1"
+            # 该子进程只在 -GatewayWheelPath 覆盖构建中启用（由 PowerShell 传入
+            # 既有的 legacy 布局退出开关）。数据根已是独立临时目录，这里沿用
+            # legacy 布局，避免子进程在打包机上触发用户数据目录迁移。
+            env["JIUWENSWARM_DATA_LAYOUT"] = "legacy"
         env["JIUWENSWARM_DATA_DIR"] = str(root)
         env["JIUWENSWARM_HOME"] = str(root)
         env["AGENTOS_GATEWAY_LOG_DIR"] = str(root / "logs/agent")
