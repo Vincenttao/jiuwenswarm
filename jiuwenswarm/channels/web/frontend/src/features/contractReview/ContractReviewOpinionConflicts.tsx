@@ -407,23 +407,31 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
                           {t(`${copy}.digest`, { digest: conflict.digest })}
                         </p>
                         <ReviewFindings findings={conflict.findings} />
-                        {/* Selecting is per conflict: the first keeps the stable action id, the
-                            rest carry their digest so every signed conflict stays addressable. */}
-                        <Button
-                          size="sm"
-                          variant="quiet"
-                          aria-pressed={selected === conflict.digest}
-                          disabled={sending || resolved}
-                          data-testid={index === 0
-                            ? 'contract-review-conflict-adopt'
-                            : `contract-review-conflict-adopt-${conflict.digest}`}
-                          onClick={() => {
-                            if (busy.current) return;
-                            setSelected(conflict.digest);
-                          }}
-                        >
-                          {t(`${copy}.choose`)}
-                        </Button>
+                        {/* The decision is per conflict. The first keeps the stable action ids;
+                            the rest carry their digest so every signed conflict is addressable. */}
+                        <div className="flex flex-wrap gap-2">
+                          {decisions.map((decision) => (
+                            <Button
+                              key={decision}
+                              size="sm"
+                              variant="quiet"
+                              aria-pressed={
+                                choice !== null && choice.digest === conflict.digest &&
+                                choice.decision === decision
+                              }
+                              disabled={sending || resolved}
+                              data-testid={index === 0
+                                ? `contract-review-conflict-${decision}`
+                                : `contract-review-conflict-${decision}-${conflict.digest}`}
+                              onClick={() => {
+                                if (busy.current) return;
+                                setChoice({ digest: conflict.digest, decision });
+                              }}
+                            >
+                              {t(`${copy}.${decision}`)}
+                            </Button>
+                          ))}
+                        </div>
                       </li>
                     ))}
                   </ul>
