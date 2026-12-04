@@ -6,7 +6,6 @@
 
 import { settleUnavailableTeamRuntime } from '../../features/teamRuntimeInterruption';
 import { MemberExecutionStatus } from '../teamArea/MemberExecutionStatus';
-import { MemberListItem } from '../teamArea/MemberListItem';
 import { shouldPresentTeamMemberIdle } from '../../features/teamConnectionPresentation';
 import { useOrganizationConversationKey } from '../../features/teamOrganization/conversation';
 import { useTranslation } from 'react-i18next';
