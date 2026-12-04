@@ -4,6 +4,7 @@ import { MemberListItem } from '../../components/teamArea/MemberListItem';
 import { Button } from '../../components/ui/Button/Button';
 import { webRequest } from '../../services/webClient';
 import { ContractReviewExecution } from './ContractReviewExecution';
+import { ContractReviewOpinion } from './ContractReviewOpinion';
 import type { ExecutionRequest } from './contractReviewExecutionModel';
 import {
   useContractReviewRoster,
