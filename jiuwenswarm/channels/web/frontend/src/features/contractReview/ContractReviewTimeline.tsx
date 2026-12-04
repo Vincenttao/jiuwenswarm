@@ -515,6 +515,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     const storageKey = `workswarm.contractReview.pending:${sessionId}`;
     const receipts = new Map<string, Receipt>();
     const unavailable = new Set<string>();
+    const decisionWrites = new Map<string, { card: SupplementDecisionCard }>();
+    const decisionResults = new Map<string, DecisionView>();
     let snapshot: TimelineView['snapshot'] | null = null;
     let current = true;
     let denied = false;
@@ -545,12 +547,31 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     }
 
     function publish() {
+      const decisions = new Map<string, DecisionView>();
+      for (const [id, card] of snapshot?.decisions ?? []) {
+        if (card) decisions.set(id, { card });
+      }
+      for (const [id, { card }] of decisionWrites) {
+        if (snapshot?.decisions.get(id)?.key !== card.key) decisionWrites.delete(id);
+      }
+      for (const [id, completed] of decisionResults) {
+        const { card } = completed;
+        const sourceVisible = snapshot?.cards.some(({ messageId, planId }) =>
+          messageId === card.messageId && planId === card.planId,
+        );
+        const live = snapshot?.decisions.get(id);
+        // Keep a verified outcome after its pending card is consumed, but not after scope changes.
+        if (sourceVisible && (live === undefined || live?.key === card.key)) decisions.set(id, completed);
+        else decisionResults.delete(id);
+      }
       setView(snapshot && {
         request,
         snapshot,
         progress: [...receipts].flatMap(([messageId, { progress }]) =>
           progress ? [{ messageId, state: progress }] : [],
         ),
+        decisions: [...decisions.values()],
+        decideSupplement,
         remove: removeReceiptAndCard,
         canReply,
         canShowSupplementReceipt,
@@ -590,6 +611,32 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       }
     };
 
+    const decideSupplement: DecideSupplement = async (card, usageDecision, reason) => {
+      if (!current || denied || snapshot?.decisions.get(card.id)?.key !== card.key ||
+          decisionWrites.has(card.id) || decisionResults.has(card.id) || !reason.trim()) return;
+      const write = { card };
+      decisionWrites.set(card.id, write);
+      const isCurrent = () => current && !denied && decisionWrites.get(card.id) === write;
+      try {
+        const value = await request('contract_review.supplement_decide', {
+          session_id: sessionId, messageId: card.messageId, cardId: card.id, usageDecision, reason,
+        });
+        if (!isCurrent()) return;
+        if (isUnavailable(value)) throw value;
+        const outcome = readSupplementDecisionOutcome(value, card, usageDecision);
+        if (!outcome) throw new Error('Invalid supplement decision receipt');
+        decisionResults.set(card.id, { card, outcome });
+        publish();
+        void loadSnapshot();
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (isUnavailable(error)) removeReceiptAndCard(card.messageId);
+        else throw error;
+      } finally {
+        if (decisionWrites.get(card.id) === write) decisionWrites.delete(card.id);
+      }
+    };
+
     function removeReceiptAndCard(messageId: string) {
       if (!current || denied) return;
       unavailable.add(messageId);
@@ -602,6 +649,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           cards: snapshot.cards.filter((card) => card.messageId !== messageId),
           reports: snapshot.reports.filter((report) => report.messageId !== messageId),
           supplements: snapshot.supplements.filter((card) => card.messageId !== messageId),
+          decisions: new Map([...snapshot.decisions].filter(([, card]) => card?.messageId !== messageId)),
           experts: snapshot.experts.filter((member) => member.messageId !== messageId),
         };
       }
