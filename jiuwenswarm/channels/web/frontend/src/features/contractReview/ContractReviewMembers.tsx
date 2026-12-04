@@ -1,11 +1,104 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MemberListItem } from '../../components/teamArea/MemberListItem';
-import { useContractReviewRoster, type ContractReviewRosterMember } from './contractReviewRoster';
+import {
+  useContractReviewRoster,
+  type ContractReviewRosterExpert,
+  type ContractReviewRosterMember,
+} from './contractReviewRoster';
 
 export function ContractReviewMembers({ sessionId }: { sessionId: string }) {
   const roster = useContractReviewRoster(sessionId);
   return roster.length ? <RosterList key={sessionId} roster={roster} /> : null;
+}
+
+function expertState({ activity, taskState }: ContractReviewRosterExpert) {
+  return activity?.memberState ?? (activity && taskState === 'pendingDispatch' ? 'unknown' : taskState);
+}
+
+function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRosterExpert; showBatch?: boolean }) {
+  const { t } = useTranslation();
+  const { activity } = expert;
+  const opinion = activity?.opinion;
+
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+      {showBatch && (
+        <>
+          <dt className="text-text-muted">{t('contractReview.roster.batchId')}</dt>
+          <dd>{expert.runId}</dd>
+        </>
+      )}
+      <dt className="text-text-muted">{t('contractReview.roster.memberId')}</dt>
+      <dd>{expert.memberId}</dd>
+      <dt className="text-text-muted">{t('contractReview.edit.expert')}</dt>
+      <dd>{expert.expert}</dd>
+      <dt className="text-text-muted">{t('contractReview.roster.status')}</dt>
+      <dd>{t(`contractReview.roster.${expertState(expert)}`)}</dd>
+      {activity && (
+        <>
+          <dt className="text-text-muted">{t('contractReview.roster.attempt')}</dt>
+          <dd>{activity.attempt}</dd>
+          {activity.operations.map(({ operationKey, action, state, taskId }) => (
+            <Fragment key={operationKey}>
+              <dt className="text-text-muted">{t(`contractReview.roster.${action}`)}</dt>
+              <dd>
+                {t(`contractReview.roster.${state}`)}
+                {state === 'dispatchAccepted' && taskId && (
+                  <div>{t('contractReview.roster.taskId', { taskId })}</div>
+                )}
+              </dd>
+            </Fragment>
+          ))}
+        </>
+      )}
+      {opinion && (
+        <>
+          <dt className="text-text-muted">{t('contractReview.roster.opinion')}</dt>
+          <dd>
+            {opinion.state === 'ACCEPTED'
+              ? t('contractReview.roster.opinionAccepted', { revision: opinion.revision })
+              : opinion.state === 'PENDING_REVIEW'
+                ? t('contractReview.roster.opinionPendingReview')
+                : opinion.reasonCode
+                  ? t('contractReview.roster.opinionRejectedWithReason', { reasonCode: opinion.reasonCode })
+                  : t('contractReview.roster.opinionRejected')}
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function CoordinatorDetails({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
+  const { t } = useTranslation();
+  const batches = new Map<string, ContractReviewRosterExpert[]>();
+  for (const member of roster) {
+    if (member.kind !== 'expert') continue;
+    const key = JSON.stringify([member.runId, member.messageId, member.planId]);
+    const batch = batches.get(key);
+    if (batch) batch.push(member);
+    else batches.set(key, [member]);
+  }
+
+  return (
+    <>
+      <p className="text-text-muted">{t('contractReview.roster.coordinator')}</p>
+      {[...batches].map(([key, experts]) => (
+        <div key={key} className="space-y-2 border-t border-border pt-2">
+          <h4 className="font-semibold">{t('contractReview.roster.batchId')}: {experts[0].runId}</h4>
+          {experts.map((expert) => (
+            <Fragment key={expert.key}>
+              <h5 className="font-medium">
+                {t(`contractReview.specialty.${expert.specialty}`, { defaultValue: expert.specialty })}
+              </h5>
+              <ExpertDetails expert={expert} />
+            </Fragment>
+          ))}
+        </div>
+      ))}
+    </>
+  );
 }
 
 function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
@@ -22,13 +115,6 @@ function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] 
       : t(`contractReview.specialty.${member.specialty}`, { defaultValue: member.specialty });
   }
 
-  const details = selected?.kind === 'expert' ? [
-    [t('contractReview.roster.status'), t('contractReview.roster.pendingDispatch')],
-    [t('contractReview.roster.batchId'), selected.runId],
-    [t('contractReview.roster.memberId'), selected.memberId],
-    [t('contractReview.edit.expert'), selected.expert],
-  ] : [];
-
   return (
     <section aria-label={t('contractReview.roster.title')} data-testid="contract-review-members" className="space-y-2">
       {roster.map((member) => {
@@ -44,7 +130,7 @@ function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] 
               member_id: expert ? `${expert.runId}:${expert.memberId}` : member.key,
               name: displayName(member),
               timestamp: 0,
-              status: expert ? 'unstarted' : 'unknown',
+              status: expert && expertState(expert) === 'pendingDispatch' ? 'unstarted' : 'unknown',
               agent_template: expert?.expert,
             }}
           />
@@ -57,16 +143,9 @@ function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] 
         >
           <h3 className="font-semibold">{displayName(selected)}</h3>
           {selected.kind === 'coordinator' ? (
-            <p className="text-text-muted">{t('contractReview.roster.coordinator')}</p>
+            <CoordinatorDetails roster={roster} />
           ) : (
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-              {details.map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-text-muted">{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
+            <ExpertDetails expert={selected} showBatch />
           )}
         </div>
       )}
