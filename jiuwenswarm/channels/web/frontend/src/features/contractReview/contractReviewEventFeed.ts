@@ -160,7 +160,8 @@ export function readFeedReply(
     // An entry without an entity still occupies its place in the ordered stream.
     if (event.entity === undefined || event.entity === null) continue;
     const entity = readFeedEntity(event.entity);
-    if (!entity) return undefined;
+    // Gateway stamps a delivered entity with the sequence of its own event.
+    if (!entity || entity.sequence !== sequence) return undefined;
     entities.push(entity);
   }
   if (sequence !== nextSequence) return undefined;
