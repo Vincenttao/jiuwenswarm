@@ -59,7 +59,19 @@ function nonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function readSnapshot(value: unknown) {
+type SnapshotExpert = Extract<ContractReviewRosterMember, { kind: 'expert' }>;
+
+function readExpert(entity: Record<string, unknown> | undefined): SnapshotExpert | null {
+  const payload = record(entity?.payload);
+  if (!nonBlank(entity?.entity_id) || !payload) return null;
+  const { messageId, planId, runId, memberId, specialty, expert } = payload;
+  if (!nonBlank(messageId) || !nonBlank(planId) || !nonBlank(runId) || !nonBlank(memberId) ||
+      !nonBlank(specialty) || !nonBlank(expert)) return null;
+  const key = JSON.stringify([runId, memberId, messageId, planId, specialty, expert]);
+  return { kind: 'expert', key, messageId, planId, runId, memberId, specialty, expert };
+}
+
+function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
   const snapshot = record(value);
   const refs = new Map<string, PlanRef>();
   if (Array.isArray(snapshot?.cards)) {
@@ -68,18 +80,41 @@ function readSnapshot(value: unknown) {
       const payload = record(card?.payload);
       if (card?.kind !== 'card' || !payload) continue;
       const { messageId, planId, rev } = payload;
-      if (!nonBlank(messageId) || !nonBlank(planId) || typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) {
-        continue;
-      }
+      if (!nonBlank(messageId) || unavailable.has(messageId) || !nonBlank(planId) ||
+          typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) continue;
       const previous = refs.get(messageId);
       if (!previous || rev > previous.rev) refs.set(messageId, { messageId, planId, rev });
     }
   }
-  const coordinator = Array.isArray(snapshot?.members)
-    ? snapshot.members.map(record).find((member) => member?.kind === 'member' && member.entity_id === 'review-coordinator')
-    : undefined;
-  const displayName = record(coordinator?.payload)?.displayName;
-  return { cards: [...refs.values()], coordinator: nonBlank(displayName) ? displayName : null };
+
+  // A member alone does not establish an assignment. Match the pending task's full identity.
+  const pending = new Set<string>();
+  if (Array.isArray(snapshot?.tasks)) {
+    for (const value of snapshot.tasks) {
+      const task = record(value);
+      if (task?.kind !== 'task' || record(task.payload)?.state !== 'PENDING_DISPATCH') continue;
+      const expert = readExpert(task);
+      if (expert) pending.add(expert.key);
+    }
+  }
+  let coordinator: string | null = null;
+  const experts = new Map<string, SnapshotExpert>();
+  if (Array.isArray(snapshot?.members)) {
+    for (const value of snapshot.members) {
+      const member = record(value);
+      if (member?.kind !== 'member') continue;
+      if (member.entity_id === reviewCoordinatorId) {
+        const displayName = record(member.payload)?.displayName;
+        if (nonBlank(displayName)) coordinator = displayName;
+        continue;
+      }
+      const expert = readExpert(member);
+      if (expert && refs.get(expert.messageId)?.planId === expert.planId && pending.has(expert.key)) {
+        experts.set(JSON.stringify([expert.runId, expert.memberId]), expert);
+      }
+    }
+  }
+  return { cards: [...refs.values()], coordinator, experts: [...experts.values()] };
 }
 
 function eligibleCandidates(values: unknown): string[] {
