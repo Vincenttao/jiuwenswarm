@@ -91,11 +91,25 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
                        "x-jiuwen-gateway-internal": "test-gateway-token"}
             path = f"/api/v1/contract-review/commands/{message.message_id}"
+            project_access = True
+            project_checks = []
+
+            def review_access(request):
+                project_checks.append(request)
+                self.assertEqual("GET", request.method)
+                self.assertEqual("/v1/projects/bridge/plans/P1/revisions/2", request.url.path)
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                return httpx.Response(200 if project_access else 403, json={})
+
             with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
-                                          "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token"}), \
+                                          "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token",
+                                          "REVIEW_API_URL": "http://review.test",
+                                          "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
                     patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
                     patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
-                          side_effect=lambda session_id, **_: roles.get(session_id)):
+                          side_effect=lambda session_id, **_: roles.get(session_id)), \
+                    patch("jiuwenswarm.server.agent_http_routes._native_review_http_client",
+                          return_value=httpx.AsyncClient(transport=httpx.MockTransport(review_access)), create=True):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                     no_token = {name: value for name, value in headers.items() if name != "x-jiuwen-gateway-internal"}
                     self.assertEqual(403, (await client.get(path, headers=no_token)).status_code)
@@ -118,6 +132,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     finished = await client.get(f"/api/v1/contract-review/commands/{failed.message_id}", headers=headers)
                     self.assertEqual({"messageId": failed.message_id, "status": "failed",
                                       "error": {"code": "PDF_PAGE_NO_TEXT", "page": 2}}, finished.json()["data"])
+                    self.assertEqual(1, len(project_checks))
+                    project_access = False
+                    project_revoked = await client.get(path, headers=headers)
+                    self.assertEqual(404, project_revoked.status_code)
+                    self.assertNotIn("P1", project_revoked.text)
+                    project_access = True
                     unrelated = dict(headers, **{"x-session-id": "another"})
                     self.assertEqual(404, (await client.get(path, headers=unrelated)).status_code)
                     self.assertEqual(404, (await client.get(path, headers=dict(headers, **{"x-user-id": "bob"}))).status_code)
