@@ -81,6 +81,10 @@ def verify_gateway_adapter_bundle() -> None:
         "jiuwenswarm.server.jiuwenmate.agent_mail_local_provider",
         "jiuwenswarm.server.jiuwenmate.dingtalk_cli_local_provider",
         "jiuwenswarm.gateway.channel_manager.web.rea_setup_handlers",
+        # The file-loaded speech extension imports these two outside the
+        # static graph; a bundle missing either fails during Gateway assembly.
+        "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
+        "jiuwenswarm.common.service_errors",
     ):
         import_module(module_name)
     verify_gateway_extensions()
