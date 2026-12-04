@@ -470,6 +470,43 @@ test('a reset clears cached review data and retries a temporary snapshot failure
   } finally { await view.close(); }
 });
 
+test('a delayed command snapshot cannot undo a newer event in the same view', async () => {
+  const tag = 'a'.repeat(64);
+  const tagged = { ...snapshot, viewTag: tag };
+  const newer = { ...planCard, version: 2, sequence: 3, payload: { ...planCard.payload, rev: 3 } };
+  let sendEvent;
+  let sendSnapshot;
+  let snapshots = 0;
+  const submitted = 'd'.repeat(32);
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (++snapshots === 1) return tagged;
+      return new Promise((resolve) => { sendSnapshot = resolve; });
+    }
+    if (method === 'contract_review.status') return { messageId: submitted, status: 'plan_ready' };
+    assert.equal(method, 'contract_review.events');
+    if (params.after === 3) return new Promise(() => {});
+    assert.equal(params.after, 2);
+    return new Promise((resolve) => { sendEvent = resolve; });
+  });
+  try {
+    await view.render('original');
+    await waitForNativeReview(() => sendEvent);
+    await act(async () => window.dispatchEvent(new window.CustomEvent('contract-review-submitted', {
+      detail: { sessionId: 'original', messageId: submitted },
+    })));
+    await waitForNativeReview(() => sendSnapshot);
+    await act(async () => sendEvent({
+      after: 2, nextSequence: 3, highSequence: 3, viewTag: tag, resetRequired: false,
+      events: [{ sequence: 3, entity: newer }],
+    }));
+    assert.match(view.container.textContent, /第 3 版/);
+    await act(async () => sendSnapshot(tagged));
+    assert.match(view.container.textContent, /第 3 版/);
+    assert.equal(snapshots, 2);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
