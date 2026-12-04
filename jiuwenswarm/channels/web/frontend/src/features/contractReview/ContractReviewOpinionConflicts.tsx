@@ -9,7 +9,10 @@ import { accessDenied, readOpinion, redacted, ReviewFindings } from './ContractR
 const copy = 'contractReview.conflicts';
 // The server derives the idempotency key from the review scope and digest; the client never sends one.
 const maxReasonLength = 4096;
+// Recheck the proposal on the accepted opinion cadence: a revoked grant must not linger.
+const refreshMs = 1500;
 const digestPattern = /^[0-9a-f]{64}$/;
+const decisions: ResolutionDecision[] = ['adopt', 'restore'];
 
 const staleCodes = new Set([
   'CONFLICT', 'REVISION_CONFLICT', 'OPINION_CONFLICT', 'RESOLUTION_CONFLICT', 'ATTEMPT_CONFLICT',
