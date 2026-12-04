@@ -89,6 +89,8 @@ test('the composer uploads chosen PDFs and atomically submits their roles with o
     } });
   try {
     await view.click('contract-review-submit-toggle');
+    assert.match(view.byId('contract-review-pick-files').textContent, /选择会审 PDF/);
+    assert.equal(view.byId('contract-review-file-input').hidden, true);
     await view.upload([contract, estimate]);
     await view.click('contract-review-submit');
     assert.equal(calls.length, 0, 'ambiguous material roles must stop submission');
