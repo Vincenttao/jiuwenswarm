@@ -97,7 +97,7 @@ function readConflicts(value: unknown, scope: ResolutionScope): ConflictsView | 
   const conflicts: ConflictOpinion[] = [];
   const digests = new Set<string>();
   for (const raw of view.conflicts) {
-    const { digest } = record(raw) ?? {};
+    const digest = record(raw)?.digest;
     if (typeof digest !== 'string' || !digestPattern.test(digest) || digests.has(digest)) return undefined;
     const conflict = readOpinion(raw);
     if (!conflict || conflict.member !== scope.memberId || conflict.attempt !== scope.attempt) return undefined;
