@@ -87,6 +87,104 @@ def verify_gateway_adapter_bundle() -> None:
     verify_gateway_extensions()
 
 
+class _ProbeChannel:
+    """Minimal web channel: no registered handlers, no local-only methods, no identity."""
+
+    def __init__(self) -> None:
+        # Empty tables keep route resolution inside the frozen Gateway itself.
+        self._method_handlers: dict[str, Any] = {}
+        self._local_only_methods: set[str] = set()
+        self.responses: list[tuple[bool, str | None]] = []
+
+    async def send_response(
+        self,
+        outbound: Any,
+        request_id: str,
+        *,
+        ok: bool,
+        code: str | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        del outbound, request_id
+        self.responses.append((bool(ok), code))
+
+
+def _probe_dispatch_kwargs(
+    dispatch_web_request: Any,
+    *,
+    method: str,
+    outbound: Any,
+    request_id: str,
+    params: dict[str, Any],
+    session: Any,
+    request: Any,
+) -> dict[str, Any]:
+    """Mirror the installed Gateway's dispatch signature instead of guessing it."""
+    try:
+        parameters = inspect.signature(dispatch_web_request).parameters
+    except (TypeError, ValueError):
+        return {"method": method, "outbound": outbound, "request_id": request_id, "params": params}
+    values: dict[str, Any] = {
+        "method": method,
+        "outbound": outbound,
+        "request_id": request_id,
+        "params": params,
+        "user_message": outbound.user_message,
+        "session": session,
+        "request": request,
+    }
+    # Older or newer Gateway builds may name the payload bag "payload".
+    if "params" not in parameters and "payload" in parameters:
+        values["payload"] = params
+    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return values
+    return {name: value for name, value in values.items() if name in parameters}
+
+
+async def _probe_native_contract_review_routes(dispatch_web_request: Any) -> None:
+    """Dispatch every native contract-review route without credentials or network."""
+    for method in _NATIVE_CONTRACT_REVIEW_METHODS:
+        request_id = f"contract-review-probe-{method}"
+        params: dict[str, Any] = {}
+        channel = _ProbeChannel()
+        # No verified identity and empty message metadata: dispatch must recognise
+        # the native route and refuse it before any handler, model or MCP runs.
+        outbound = SimpleNamespace(user_message=SimpleNamespace(metadata={}))
+        session = SimpleNamespace(session_id=request_id, user_id=None)
+        request = SimpleNamespace(method=method, request_id=request_id, params=params)
+        kwargs = _probe_dispatch_kwargs(
+            dispatch_web_request,
+            method=method,
+            outbound=outbound,
+            request_id=request_id,
+            params=params,
+            session=session,
+            request=request,
+        )
+        try:
+            await dispatch_web_request(channel, **kwargs)
+        except RuntimeError as exc:
+            # A frozen Gateway that lost the route raises instead of refusing.
+            raise RuntimeError(
+                f"Frozen Gateway is missing native contract-review route {method!r}: {exc}"
+            ) from exc
+        if not channel.responses:
+            raise RuntimeError(f"Native contract-review route {method!r} answered without dispatch")
+        ok, code = channel.responses[-1]
+        if ok:
+            raise RuntimeError(f"Native contract-review route {method!r} served an anonymous request")
+        if code != _EXPECTED_REFUSAL_CODE:
+            raise RuntimeError(
+                f"Frozen Gateway does not recognise native route {method!r} (code={code!r})"
+            )
+
+
+def verify_native_contract_review_gateway() -> None:
+    """Prove the frozen Gateway still routes every native contract-review operation."""
+    dispatch_web_request = import_module("agent_gateway.channel_manager.web.invoke").dispatch_web_request
+    asyncio.run(_probe_native_contract_review_routes(dispatch_web_request))
+
+
 def run_isolated(executable: Path) -> int:
     """Set paths before the frozen entrypoint can import or cache user settings."""
     # 仅转绝对路径，不解析软链：源码仓验证时 executable 是 .venv/bin/python
