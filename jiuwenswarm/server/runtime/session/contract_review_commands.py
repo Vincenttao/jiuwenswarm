@@ -176,7 +176,7 @@ class ContractReviewCommandStore:
     def read_recovery_page(
         self, host_id: str, *, after: int, through: int | None,
     ) -> tuple[list[tuple[int, ContractReviewCommand]], int]:
-        """Page unimported receipts through a fixed high-water mark for this sweep."""
+        """Page completed intakes, including imported ones, through this sweep's fixed ceiling."""
         uri = self.path.absolute().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as conn, conn:
             conn.row_factory = sqlite3.Row
@@ -187,54 +187,87 @@ class ContractReviewCommandStore:
                     WHERE host_id = ? AND branch = 'intake' AND receipt IS NOT NULL
                 """, (host_id,)).fetchone()[0]
             rows = conn.execute("""
-                SELECT c.* FROM contract_review_commands AS c
-                WHERE c.host_id = ? AND c.branch = 'intake' AND c.receipt IS NOT NULL
-                    AND c.sequence > ? AND c.sequence <= ?
-                    AND NOT EXISTS (
-                        SELECT 1 FROM contract_review_confirmation_imports AS i WHERE i.message_id = c.message_id
-                    )
-                ORDER BY c.sequence LIMIT 16
+                SELECT * FROM contract_review_commands
+                WHERE host_id = ? AND branch = 'intake' AND receipt IS NOT NULL
+                    AND sequence > ? AND sequence <= ?
+                ORDER BY sequence LIMIT 16
             """, (host_id, after, through)).fetchall()
             return [(row["sequence"], _record(row)) for row in rows], through
 
     def import_native_confirmation(
-        self, command: ContractReviewCommand, run_id: str, members: list[dict[str, str]],
+        self,
+        command: ContractReviewCommand,
+        run_id: str,
+        members: list[dict[str, str]],
+        *,
+        plan_rev: int | None = None,
+        reports: dict[int, str] | None = None,
     ) -> bool:
-        """Commit a verified roster and its application marker as one unit."""
+        """Project verified confirmation facts; return whether the roster was newly imported."""
         binding = native_intake_binding(command)
         if binding is None or not members:
             raise ValueError("Missing native confirmation binding or roster")
-        project, _, plan_id, _ = binding
+        project, _, plan_id, min_rev = binding
+        if reports and (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647):
+            raise ValueError("Missing confirmed plan revision for native reports")
         message_id = command.message_id
         with self._transaction() as conn:
             row = conn.execute("""
                 SELECT * FROM contract_review_commands WHERE message_id = ?
             """, (message_id,)).fetchone()
-            if row is None or _record(row) != command or conn.execute("""
-                SELECT 1 FROM contract_review_confirmation_imports WHERE message_id = ?
-            """, (message_id,)).fetchone() is not None:
+            if row is None or _record(row) != command:
+                return False
+            imported = conn.execute("""
+                SELECT run_id FROM contract_review_confirmation_imports WHERE message_id = ?
+            """, (message_id,)).fetchone()
+            if imported is None:
+                self._import_native_roster(conn, command, project, plan_id, run_id, members)
+            elif imported["run_id"] != run_id:
                 return False
 
-            for member in members:
-                member_id = member["memberId"]
-                payload = {
-                    "messageId": message_id, "planId": plan_id, "runId": run_id,
-                    "memberId": member_id, "specialty": member["specialty"], "expert": member["expert"],
-                }
-                for kind in ("member", "task"):
-                    event_payload = payload if kind == "member" else {**payload, "state": "PENDING_DISPATCH"}
-                    result = upsert_review_event_in_transaction(
-                        conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
-                        event_id=_json(("native:intake:confirmed", message_id, kind, run_id, member_id)),
-                        kind=kind, entity_id=native_roster_entity_id(run_id, member_id),
-                        version=1, payload=event_payload,
-                    )
-                    if result["status"] not in ("applied", "duplicate"):
-                        raise ValueError("Native confirmation conflicts with the current projection")
-            conn.execute("""
-                INSERT INTO contract_review_confirmation_imports (message_id, run_id) VALUES (?, ?)
-            """, (message_id, run_id))
-            return True
+            for revision, digest in (reports or {}).items():
+                # The key and version do not depend on the digest. A divergent replay
+                # is a conflict, not a new event or an update to the immutable card.
+                upsert_review_event_in_transaction(
+                    conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
+                    event_id=_json(("native:intake:confirmed", message_id, "card", run_id, revision)),
+                    kind="card", entity_id=native_report_entity_id(run_id, revision), version=1,
+                    payload={
+                        "type": "report", "messageId": message_id, "planId": plan_id, "planRev": plan_rev,
+                        "runId": run_id, "revision": revision, "digest": digest,
+                    },
+                )
+            return imported is None
+
+    @staticmethod
+    def _import_native_roster(
+        conn: sqlite3.Connection,
+        command: ContractReviewCommand,
+        project: str,
+        plan_id: str,
+        run_id: str,
+        members: list[dict[str, str]],
+    ) -> None:
+        message_id = command.message_id
+        for member in members:
+            member_id = member["memberId"]
+            payload = {
+                "messageId": message_id, "planId": plan_id, "runId": run_id,
+                "memberId": member_id, "specialty": member["specialty"], "expert": member["expert"],
+            }
+            for kind in ("member", "task"):
+                event_payload = payload if kind == "member" else {**payload, "state": "PENDING_DISPATCH"}
+                result = upsert_review_event_in_transaction(
+                    conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
+                    event_id=_json(("native:intake:confirmed", message_id, kind, run_id, member_id)),
+                    kind=kind, entity_id=native_roster_entity_id(run_id, member_id),
+                    version=1, payload=event_payload,
+                )
+                if result["status"] not in ("applied", "duplicate"):
+                    raise ValueError("Native confirmation conflicts with the current projection")
+        conn.execute("""
+            INSERT INTO contract_review_confirmation_imports (message_id, run_id) VALUES (?, ?)
+        """, (message_id, run_id))
 
     @staticmethod
     def read_imported_runs(path: Path, *, host_id: str, actor_id: str, session_id: str) -> dict[str, str]:
