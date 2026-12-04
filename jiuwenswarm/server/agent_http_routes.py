@@ -360,6 +360,37 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
             public["cards"].append(public_entity(card, "card", f"{intake_id}:plan:{rev}", {
                 "messageId": command.message_id, "intakeId": intake_id, "planId": plan_id, "rev": rev,
             }))
+        if tasks or len(members) > len(public["members"]):
+            from jiuwenswarm.server.runtime.session.contract_review_commands import (
+                native_roster_entity_id,
+                native_roster_text,
+            )
+
+            plan_refs = {command.message_id: plan_id for command, plan_id, _ in checks}
+            imported = ContractReviewCommandStore.read_imported_runs(
+                path, host_id=host_id, actor_id=actor, session_id=session_id,
+            )
+            for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
+                for item in items:
+                    raw = item.get("payload")
+                    if not isinstance(raw, dict):
+                        continue
+                    fields = {
+                        key: raw.get(key) for key in ("messageId", "planId", "runId", "memberId", "specialty", "expert")
+                    }
+                    if not all(native_roster_text(value) for value in fields.values()):
+                        continue
+                    message_id, plan_id, run_id = fields["messageId"], fields["planId"], fields["runId"]
+                    if plan_refs.get(message_id) != plan_id or imported.get(message_id) != run_id:
+                        continue
+                    entity_id = native_roster_entity_id(run_id, fields["memberId"])
+                    if item.get("entity_id") != entity_id:
+                        continue
+                    if kind == "task":
+                        if raw.get("state") != "PENDING_DISPATCH":
+                            continue
+                        fields["state"] = "PENDING_DISPATCH"
+                    public[bucket].append(public_entity(item, kind, entity_id, fields))
         return public, checks
 
     try:
