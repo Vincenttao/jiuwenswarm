@@ -205,6 +205,11 @@ def run_isolated(executable: Path, *, require_native_contract_review: bool = Fal
         (root / "config").mkdir(parents=True)
         env = os.environ.copy()
         env[_LEGACY_ADX_REQUIRED_ENV] = "1" if require_adx else "0"
+        # The behavioural probe is enabled only by this process: drop any inherited
+        # value first so default verification stays explicitly off.
+        env.pop(_NATIVE_CONTRACT_REVIEW_ENV, None)
+        if require_native_contract_review:
+            env[_NATIVE_CONTRACT_REVIEW_ENV] = "1"
         env["JIUWENSWARM_DATA_DIR"] = str(root)
         env["JIUWENSWARM_HOME"] = str(root)
         env["AGENTOS_GATEWAY_LOG_DIR"] = str(root / "logs/agent")
