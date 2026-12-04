@@ -2760,6 +2760,9 @@ export const ChatPanel = React.memo(function ChatPanel({
               )}
             </div>
           )}
+          {!npcSession && activeSessionId && activeSessionId !== NEW_CONVERSATION_ID && getWebTransport() === 'websocket' && (
+            <ContractReviewTimeline sessionId={activeSessionId} connected={isConnected} request={webRequest} />
+          )}
           <div />
         </div>
       </div>
