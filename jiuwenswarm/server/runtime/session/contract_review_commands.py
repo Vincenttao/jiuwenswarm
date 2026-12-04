@@ -234,7 +234,7 @@ class ContractReviewCommandStore:
                 # is a conflict, not a new event or an update to the immutable card.
                 upsert_review_event_in_transaction(
                     conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
-                    event_id=_json(("native:intake:confirmed", message_id, "card", run_id, revision)),
+                    event_id=_native_report_event_id(message_id, run_id, revision),
                     kind="card", entity_id=native_report_entity_id(run_id, revision), version=1,
                     payload={
                         "type": "report", "messageId": message_id, "planId": plan_id, "planRev": plan_rev,
