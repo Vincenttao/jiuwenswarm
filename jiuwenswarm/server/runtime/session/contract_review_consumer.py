@@ -19,6 +19,7 @@ from jiuwenswarm.enterprise.tenant.tenant_paths import get_multi_tenant_user_wor
 from .contract_review_chat_source import authorize_native_intake, open_native_upload
 from .contract_review_commands import ContractReviewCommandStore
 from .contract_review_intake_runner import NativeIntakeRunner
+from .contract_review_supplement_runner import NativeSupplementRunner
 
 logger = logging.getLogger(__name__)
 _QUEUE = "contract_review_commands.sqlite"
