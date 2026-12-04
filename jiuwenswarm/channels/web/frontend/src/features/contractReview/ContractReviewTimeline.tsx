@@ -293,7 +293,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
   const { t } = useTranslation();
   const [view, setView] = useState<TimelineView | null>(null);
 
-  useEffect(() => {
+  // Invalidate the roster at commit, before the native panel can paint stale detail.
+  useLayoutEffect(() => {
     setView(null);
     const storageKey = `workswarm.contractReview.pending:${sessionId}`;
     const receipts = new Map<string, Receipt>();
@@ -301,8 +302,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     let snapshot: TimelineView['snapshot'] | null = null;
     let current = true;
     let denied = false;
-    let snapshotSequence = 0;
     let snapshotInFlight = false;
+    let snapshotQueued = false;
     let snapshotTimer: number | undefined;
 
     try {
