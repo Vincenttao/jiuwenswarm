@@ -35,6 +35,7 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(tm
     pdf = b"%PDF-1.7\nsource session schedule"
     receipt = {"submissionId": "accepted-1", "usageDecision": "attachment", "operationKey": "same-task-resume"}
     committed = False
+    stale_message_id = None
     body_reads = 0
     calls = []
 
@@ -70,8 +71,10 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(tm
                 },
             })
         if path.startswith("/members/finance-1/supplements/receipts/"):
-            assert path.endswith("/" + command.message_id)
             assert dict(request.url.params) == {"attempt": "1", "requestId": "req-1"}
+            if stale_message_id is not None and path.endswith("/" + stale_message_id):
+                return httpx.Response(404)
+            assert path.endswith("/" + command.message_id)
             return httpx.Response(200, json=receipt) if committed else httpx.Response(404)
         if path == "/upload-tickets":
             assert json.loads(await request.aread()) == {
@@ -110,6 +113,16 @@ async def test_recovers_committed_upload_after_the_current_request_disappears(tm
                                       message_id=command.message_id)
         assert completed.receipt == receipt
         assert not await runner.run_once(now=13, lease_seconds=1, host_id="desktop")
+        assert calls.count(("POST", "/members/finance-1/supplements")) == 1
+        assert calls.count(("POST", "/upload-tickets")) == 1
+        assert body_reads == 1
+
+        stale = store.submit("desktop", "alice", "original", "supp-stale", "supplement", message, target)
+        stale_message_id = stale.message_id
+        assert await runner.run_once(now=14, lease_seconds=1, host_id="desktop")
+        rejected = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
+                                     message_id=stale.message_id)
+        assert rejected.receipt == {"code": "SUPPLEMENT_STALE"}
         assert calls.count(("POST", "/members/finance-1/supplements")) == 1
         assert calls.count(("POST", "/upload-tickets")) == 1
         assert body_reads == 1
