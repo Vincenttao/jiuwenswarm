@@ -170,7 +170,7 @@ async def recover_native_confirmation(
         command.actor_id, command.session_id,
         lambda _session, _project: store.import_native_confirmation(
             command, proof.run_id, proof.members, plan_rev=proof.plan_rev, reports=proof.reports,
-            supplement_requests=proof.supplement_requests,
+            supplement_requests=proof.supplement_requests, supplement_decisions=proof.supplement_decisions or (),
         ),
         expected_project=project,
     )
