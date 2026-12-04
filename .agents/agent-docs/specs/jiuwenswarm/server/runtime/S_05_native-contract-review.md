@@ -13,6 +13,7 @@ files:
   - jiuwenswarm/server/runtime/session/contract_review_confirmation.py
   - jiuwenswarm/server/runtime/session/contract_review_consumer.py
   - jiuwenswarm/server/runtime/session/contract_review_projection.py
+  - jiuwenswarm/server/runtime/session/contract_review_feed.py
   - tests/contract_review/test_native_chat_route.py
   - tests/contract_review/test_native_chat_consumer.py
   - tests/contract_review/test_native_review_projection.py
@@ -34,7 +35,8 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.plan` | `GET /api/v1/contract-review/commands/{messageId}/plan` | 读取原委托绑定的最新计划。Java 检查原委托用户及当前项目权限。计划包含候选资格、可增补的专业及已确认的批次 ID。 |
 | `contract_review.revise` | `PATCH /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId`、`rev`、`action`、`specialty`、`reason` 及动作要求的 `expert`。Java 在保存时比对修订号。成功后返回当前计划。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
-| `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`members`、`cards`、`tasks`。确认后包含原会话的专业成员和待派单任务。查看计划正文仍走计划查询。 |
+| `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`viewTag`、`members`、`cards`、`tasks`。确认后包含原会话的专业成员和待派单任务。查看计划正文仍走计划查询。 |
+| `contract_review.events` | `GET /api/v1/contract-review/events` | 按 `after` 读取后续事件，每页 1 至 128 条，携带快照的 `viewTag`，可等待 0 至 4000 毫秒。返回 `nextSequence`、`highSequence` 和 `resetRequired`。 |
 | `contract_review.graph` | `GET /api/v1/contract-review/commands/{messageId}/execution/graph` | 以 `runId` 打开原会话的确认批次，返回合同版本、成员、报告节点和实际依赖边。 |
 | `contract_review.attempts` | `GET /api/v1/contract-review/commands/{messageId}/execution/attempts` | 以 `runId` 和 `memberId` 查询成员的活动尝试和已采集尝试。 |
 | `contract_review.steps` 与 `contract_review.step` | `GET /api/v1/contract-review/commands/{messageId}/execution/{steps 或 step}` | 按同一批次、成员和尝试读取已验证步骤前缀。列表可用 `after` 分页，详情按 `seq` 读取和重查授权。 |
@@ -44,7 +46,9 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
 
-宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。对外增量订阅待接入。
+宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。
+
+客户端在快照水位之后通过现有 WebSocket RPC 发起带游标的长轮询。宿主从同一读事务取得事件序号和对应的当前实体，发送前按来源和当前权限投影。已被较新版本取代的事件只返回序号，客户端仍推进游标。客户端只应用连续页和更高的实体版本。出现缺号、游标超前，或当前可见范围和专家活动与视图标记不一致时，客户端撤下旧展示并重新取得快照。暂时读取失败时继续重试。切换会话、断线或会话读取被拒绝时清除当前展示。未返回视图标记的旧宿主继续使用快照轮询。
 
 ## 原生聊天委托
 
@@ -80,7 +84,7 @@ Java 只公布当前生效的缺件请求。缺件卡绑定来源消息、计划
 
 Java 仅向带有效来源绑定的确认回执提供已提交的报告引用。每个引用包含报告修订及摘要。宿主后台重新校验来源会话，分页检查已经导入的批次。确认批次的所有必审交付通过验收并由 Java 生成报告后，宿主按「批次、报告修订」将引用写入原会话的卡片和事件序列。同一修订的重试复用已经提交的卡片。若同一修订返回不同摘要，保留原记录并停止展示该引用，直到来源与持久记录重新一致。
 
-原会话快照返回当前报告引用前，复核消息、项目、批次、确认计划修订和摘要。客户端显示由 Agent-Hub 发布的报告及修订。切换会话或撤销读取权后，客户端清除卡片。用户展开报告后，宿主比对原会话的持久化卡片和 Java 确认回执，再请求该修订的正文。Java 在同一读快照中复核来源消息、当前项目权限和全部意见引用的材料授权，核对引文确实位于对应版本和页码。任一引用授权失效时拒绝正文读取。客户端展现原委托重点和各专家署名意见，按材料编号、版本和页码展示核验引文。有未裁决的冲突时显示「复核中」。关闭报告、切换会话或正文复核被拒绝后清除正文。增量事件订阅仍待接入。
+原会话快照返回当前报告引用前，复核消息、项目、批次、确认计划修订和摘要。客户端显示由 Agent-Hub 发布的报告及修订。切换会话或撤销读取权后，客户端清除卡片。用户展开报告后，宿主比对原会话的持久化卡片和 Java 确认回执，再请求该修订的正文。Java 在同一读快照中复核来源消息、当前项目权限和全部意见引用的材料授权，核对引文确实位于对应版本和页码。任一引用授权失效时拒绝正文读取。客户端展现原委托重点和各专家署名意见，按材料编号、版本和页码展示核验引文。有未裁决的冲突时显示「复核中」。关闭报告、切换会话或正文复核被拒绝后清除正文。
 
 ## 验证入口
 
