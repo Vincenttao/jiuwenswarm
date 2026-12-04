@@ -417,6 +417,7 @@ def _native_review_http_client():
 
 async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
     import os
+    from contextlib import nullcontext
     from urllib.parse import quote
 
     import httpx
