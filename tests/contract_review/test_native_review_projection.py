@@ -1,8 +1,11 @@
 """The host restores review cards and tasks from one ordered, durable snapshot."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
 import tempfile
 from threading import Barrier
+
+import pytest
 
 from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
 
@@ -69,3 +72,48 @@ def test_same_specialty_in_two_batches_gets_distinct_tasks_and_contiguous_events
         assert {task["entity_id"] for task in snapshot["tasks"]} == {"run-a:legal", "run-b:legal"}
         assert [event["sequence"] for event in store.read_review_events(**scope, after=0, limit=1)] == [1]
         assert [event["sequence"] for event in store.read_review_events(**scope, after=1, limit=1)] == [2]
+
+
+def test_completing_intakes_records_one_coordinator_and_two_plan_references_atomically():
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+    with tempfile.TemporaryDirectory() as directory:
+        database = Path(directory) / "contract_review_commands.sqlite"
+        scope = {"host_id": "desktop", "session_id": "original", "project_id": "bridge"}
+        commands = ContractReviewCommandStore(database)
+        projection = ContractReviewProjectionStore(database)
+        submission = {"content": "核对付款", "files": []}
+        records = [commands.submit("desktop", "alice", "original", key, "intake", submission, {"project": "bridge"})
+                   for key in ("first", "second")]
+        for index, record in enumerate(records, start=1):
+            leased = commands.claim(now=2 * index, lease_seconds=2)
+            assert leased.message_id == record.message_id
+            receipt = {"intakeId": f"intake-{index}", "planId": f"plan-{index}", "rev": 1,
+                       "digest": "a" * 64, "candidates": [{"detail": "require fresh Java authorization"}]}
+            assert not commands.complete(record.message_id, "old-lease", receipt, now=2 * index + 1)
+            if index == 1:
+                with sqlite3.connect(database) as connection:
+                    connection.execute("""
+                        CREATE TRIGGER simulate_projection_failure BEFORE INSERT ON contract_review_events
+                        WHEN new.kind = 'card' BEGIN SELECT RAISE(ABORT, 'projection failed'); END
+                    """)
+                with pytest.raises(sqlite3.IntegrityError, match="projection failed"):
+                    commands.complete(record.message_id, leased.lease_token, receipt, now=2 * index + 1)
+                unchanged = commands.read_scoped(database, host_id="desktop", actor_id="alice",
+                                                 session_id="original", message_id=record.message_id)
+                assert unchanged.receipt is None
+                assert unchanged.lease_token == leased.lease_token
+                assert projection.read_review_snapshot(**scope)["highSequence"] == 0
+                with sqlite3.connect(database) as connection:
+                    connection.execute("DROP TRIGGER simulate_projection_failure")
+            assert commands.complete(record.message_id, leased.lease_token, receipt, now=2 * index + 1)
+            assert not commands.complete(record.message_id, leased.lease_token, receipt, now=2 * index + 1)
+        snapshot = ContractReviewProjectionStore(database).read_review_snapshot(**scope)
+        assert snapshot["highSequence"] == 3
+        assert [item["entity_id"] for item in snapshot["members"]] == ["review-coordinator"]
+        assert snapshot["members"][0]["payload"]["displayName"] == "Agent-Hub · 会审协调员"
+        assert [item["payload"] for item in snapshot["cards"]] == [
+            {"messageId": record.message_id, "intakeId": f"intake-{index}", "planId": f"plan-{index}", "rev": 1}
+            for index, record in enumerate(records, start=1)
+        ]
+        assert snapshot["tasks"] == []
