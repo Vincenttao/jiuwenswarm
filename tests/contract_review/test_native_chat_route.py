@@ -595,6 +595,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             wrong_evidence_page = False
             calls = []
             retry_writes = []
+            retry_errors = {"不同理由": "RETRY_CONFLICT", "原批次已换版": "RUN_NOT_RETRYABLE",
+                            "专家授权已撤销": "EXPERT_GRANT_REVOKED"}
 
             def upstream(request):
                 if request.url.path.endswith("/retry/native"):
@@ -607,8 +609,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     retry_writes.append(payload)
                     self.assertEqual({"attempt", "reason", "requestKey"}, set(payload))
                     self.assertRegex(payload["requestKey"], r"^[0-9a-f]{64}$")
-                    if payload["reason"] == "不同理由":
-                        return httpx.Response(409, json={"code": "RETRY_CONFLICT", "detail": "private write"})
+                    if payload["reason"] in retry_errors:
+                        return httpx.Response(409, json={"code": retry_errors[payload["reason"]], "detail": "private write"})
                     return httpx.Response(200, json={"project": "bridge", "memberId": "legal-1", "attempt": 2,
                                                        "private": "private write"})
                 self.assertEqual("GET", request.method)
@@ -717,6 +719,11 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(409, conflict_retry.status_code)
                         self.assertNotIn("private write", conflict_retry.text)
                         self.assertNotEqual(retry_writes[0]["requestKey"], retry_writes[-1]["requestKey"])
+                        for reason, code in retry_errors.items():
+                            blocked_retry = await client.post(retry_path, json=dict(retry, reason=reason), headers=headers)
+                            self.assertEqual(409, blocked_retry.status_code)
+                            self.assertEqual(code, blocked_retry.json()["error"]["code"])
+                            self.assertNotIn("private write", blocked_retry.text)
                         opinion_route = route + "/opinion"
                         query = {"runId": "run-1", "memberId": "legal-1", "attempt": 1, "revision": 1}
                         before_opinion_reads = len(calls)
