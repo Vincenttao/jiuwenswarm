@@ -142,6 +142,12 @@ def build_http_app(app_services: AppServices) -> FastAPI:
     @app.post(f"{API_PREFIX}/chat")
     async def chat(request: Request):
         body = await _read_json(request)
+        params = body.get("params")
+        if "contract_review" in body or (isinstance(params, dict) and "contract_review" in params):
+            return JSONResponse({
+                "ok": False,
+                "payload": {"code": "FORBIDDEN", "message": "Untrusted contract review source"},
+            }, status_code=403)
         is_stream = bool(body.get("is_stream"))
         if is_stream:
             sink = SSESink()
