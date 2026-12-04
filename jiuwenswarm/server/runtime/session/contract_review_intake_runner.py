@@ -42,6 +42,32 @@ def _positive_int(value: Any, field: str) -> int:
     return value
 
 
+_TERMINAL_UPSTREAM_STATUSES = {400, 403, 404, 409, 413, 415, 422}
+_SAFE_UPSTREAM_CODES = {"FORBIDDEN", "PDF_PAGE_NO_TEXT"}
+
+
+def _terminal_upstream_receipt(response: httpx.Response) -> dict[str, Any] | None:
+    if response.status_code not in _TERMINAL_UPSTREAM_STATUSES:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+    if body.get("retryable") is True:
+        return None
+
+    code = body.get("code")
+    if not isinstance(code, str) or code not in _SAFE_UPSTREAM_CODES:
+        return {"code": "UPSTREAM_REJECTED"}
+    receipt: dict[str, Any] = {"code": code}
+    page = body.get("page")
+    if code == "PDF_PAGE_NO_TEXT" and type(page) is int and 1 <= page <= 2_147_483_647:
+        receipt["page"] = page
+    return receipt
+
+
 class NativeIntakeRunner:
     """Replay one intake using a trusted API client and source-session capabilities."""
 
