@@ -1181,6 +1181,11 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       const result = await request('contract_review.refresh', {
         session_id: sessionId, messageId, planId, rev: displayed.rev,
       });
+      if (readSelectionBlock(result)) {
+        // Still blocked by the selection, not by access: keep it retryable.
+        setState({ kind: 'blocked', plan: displayed, reason, refresh: 'failed' });
+        return;
+      }
       if (isUnavailable(result)) {
         onRemove();
         return;
