@@ -92,7 +92,7 @@ function readRetryReceipt(value: unknown, scope: RetryScope): RetryReceipt | nul
   return attempt === scope.attempt + 1 ? { priorAttempt: scope.attempt, attempt } : null;
 }
 
-export function ContractReviewRetry({ sessionId, expert, request }: {
+export function ContractReviewMemberRetry({ sessionId, expert, request }: {
   sessionId: string;
   expert: ContractReviewRosterExpert;
   request: ExecutionRequest;
