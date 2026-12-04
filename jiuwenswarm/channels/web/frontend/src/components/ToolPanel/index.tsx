@@ -872,7 +872,7 @@ export function ToolPanel({
         >
           {hasReviewMembers && (
             <div className={subagentCount > 0 ? 'max-h-[40vh] overflow-y-auto border-b border-border pb-2' : undefined}>
-              <ContractReviewMembers sessionId={resolvedSessionId} MemberRow={MemberListItem} />
+              <ContractReviewMembers sessionId={resolvedSessionId} />
             </div>
           )}
           {subagentCount > 0 && (
