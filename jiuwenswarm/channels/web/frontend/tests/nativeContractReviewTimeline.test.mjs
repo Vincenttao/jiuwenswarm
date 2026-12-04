@@ -18,7 +18,8 @@ const i18n = createInstance();
 await i18n.init({ lng: 'zh', resources: { zh: { translation: JSON.parse(readFileSync('src/i18n/locales/zh.json')) } } });
 const outfile = 'node_modules/.cache/native-contract-review/timeline.mjs';
 await build({ entryPoints: ['./src/features/contractReview/ContractReviewTimeline.tsx'], bundle: true,
-  packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile, loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' } });
+  packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile,
+  define: { 'import.meta.env': '{}' }, loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' } });
 const { ContractReviewTimeline, ContractReviewMembers } = await import(new URL(`../${outfile}`, import.meta.url));
 
 const messageId = 'a'.repeat(32);

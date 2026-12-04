@@ -146,6 +146,8 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={} if tail else plans[plan_id])
 
             original_client = httpx.AsyncClient
+            backend = original_client(transport=httpx.MockTransport(upstream))
+            self.addAsyncCleanup(backend.aclose)
 
             def client_factory(*args, **kwargs):
                 return original_client(*args, **kwargs, transport=httpx.MockTransport(upstream))
@@ -166,7 +168,9 @@ class NativeChatConsumerTest(unittest.IsolatedAsyncioTestCase):
                     patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=sessions), \
                     patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", side_effect=metadata), \
                     patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"), \
-                    patch("httpx.AsyncClient", side_effect=client_factory):
+                    patch("jiuwenswarm.server.runtime.session.contract_review_consumer.httpx", wraps=httpx) as review_http, \
+                    patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                review_http.AsyncClient = client_factory
                 app = build_http_app(AppServices())
                 expected_tasks = {f"m-{index}-{role}" for index in (1, 2) for role in ("legal", "finance")}
                 self.assertEqual([], snapshot("original")["tasks"])
