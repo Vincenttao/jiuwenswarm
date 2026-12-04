@@ -58,7 +58,7 @@
       "outstanding": "报告仍在等待：{{members}}",
       "noOutstanding": "没有待交付的成员",
       "dependencies": "查看节点依赖",
-      "dependency": "{{from}} → {{to}}",
+      "dependency": "{{to}} 依赖 {{from}}",
       "trace": "成员 {{memberId}} 的执行记录",
       "selectAttempt": "选择执行尝试",
       "chooseAttempt": "请选择一次尝试",
