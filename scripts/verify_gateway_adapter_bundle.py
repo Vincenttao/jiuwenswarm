@@ -1,7 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""Verify Gateway imports and physical extension resources in the frozen backend."""
+"""Verify Gateway imports, native routes and extension resources in the frozen backend."""
 
 import argparse
+import asyncio
+import inspect
 import logging
 import os
 import sys
@@ -11,10 +13,24 @@ from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from typing import Any
 
 
 _EXTENSION_FILES = ("extension.yaml", "extension.py")
 _LEGACY_ADX_REQUIRED_ENV = "JIUWENSWARM_VERIFY_LEGACY_ADX"
+_NATIVE_CONTRACT_REVIEW_ENV = "JIUWENSWARM_VERIFY_NATIVE_CONTRACT_REVIEW"
+_NATIVE_CONTRACT_REVIEW_METHODS = (
+    "contract_review.upload",
+    "contract_review.snapshot",
+    "contract_review.confirm",
+    "contract_review.refresh",
+    "contract_review.graph",
+    "contract_review.retry",
+    "contract_review.opinion_conflicts",
+    "contract_review.resolve_opinion",
+)
+_EXPECTED_REFUSAL_CODE = "FORBIDDEN"
 
 
 def verify_gateway_extensions() -> None:
