@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button/Button';
 import { Textarea } from '../../components/ui/Textarea/Textarea';
+import { ContractReviewReport, type ReportRef } from './ContractReviewReport';
 import {
   publishContractReviewRoster,
   reviewCoordinatorId,
