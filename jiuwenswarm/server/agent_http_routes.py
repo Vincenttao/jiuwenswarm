@@ -674,6 +674,9 @@ def _public_native_review_activity(
             "memberId": member_id, "attempt": attempt, "memberState": member_state,
             "operations": [entry for entry in operations.values() if entry is not None],
         }
+        # Only an exact retryable flag on a failed delivery may offer the retry action.
+        if member_state == "DELIVERY_FAILED" and row.get("retryable") is True:
+            evidence["retryable"] = True
         opinion = row.get("opinion")
         if isinstance(opinion, dict):
             state, revision = opinion.get("state"), opinion.get("revision")
