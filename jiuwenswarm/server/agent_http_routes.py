@@ -578,7 +578,9 @@ def _native_review_http_client():
     return owned_client()
 
 
-async def _request_native_review_plan(command: Any, plan_id: str, rev: int, *, digest: str | None = None):
+async def _request_native_review_plan(
+    command: Any, plan_id: str, rev: int | None = None, *, digest: str | None = None, edit: bytes | None = None,
+):
     import os
     from contextlib import nullcontext
     from urllib.parse import quote
@@ -601,13 +603,19 @@ async def _request_native_review_plan(command: Any, plan_id: str, rev: int, *, d
                 or base.userinfo or base.query or base.fragment):
             return 503
         path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}"
-        path += f"/revisions/{quote(str(rev), safe='')}" if digest is None else "/confirm"
+        if digest is not None:
+            path += "/confirm"
+        elif rev is not None:
+            path += f"/revisions/{quote(str(rev), safe='')}"
         url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + path.encode("ascii"))
         headers = {"Authorization": f"Bearer {token}"}
         client_scope = _native_review_http_client()
         if isinstance(client_scope, httpx.AsyncClient):
             client_scope = nullcontext(client_scope)
         async with client_scope as client:
+            if edit is not None:
+                headers["Content-Type"] = "application/json"
+                return await client.patch(url, content=edit, headers=headers, auth=None, follow_redirects=False)
             if digest is None:
                 return await client.get(url, headers=headers, auth=None, follow_redirects=False)
             return await client.post(
@@ -615,6 +623,125 @@ async def _request_native_review_plan(command: Any, plan_id: str, rev: int, *, d
             )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
+
+
+# PlanPatchEndpoint accepts at most 64 KiB and a positive Java int revision.
+_NATIVE_REVIEW_EDIT_MAX_BYTES = 64 * 1024
+_NATIVE_REVIEW_MAX_REV = 2_147_483_647
+
+
+def _parse_native_review_edit(raw: bytes) -> tuple[str, int, bytes]:
+    body = json.loads(raw.decode("utf-8"), object_pairs_hook=_confirmation_json_object)
+    required = {"planId", "rev", "action", "specialty", "reason"}
+    if not isinstance(body, dict) or body.keys() not in (required, required | {"expert"}):
+        raise ValueError("Invalid plan edit fields")
+    action, rev = body["action"], body["rev"]
+    if (action not in ("choose", "add", "remove") or type(rev) is not int or not 1 <= rev <= _NATIVE_REVIEW_MAX_REV
+            or (action == "choose" and "expert" not in body) or (action == "remove" and "expert" in body)):
+        raise ValueError("Invalid plan edit action or revision")
+    for key in body.keys() - {"rev", "action"}:
+        value = body[key]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Plan edit fields must be nonblank strings")
+        value.encode("utf-8")
+    plan_id = body.pop("planId")
+    # Keep the exact reason text and send only the fields Java needs for the edit.
+    return plan_id, rev, json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+async def _forward_native_review_plan_edit(
+    command: Any, plan_id: str, edit: bytes,
+) -> tuple[dict[str, Any], int] | None:
+    result = await _request_native_review_plan(command, plan_id, edit=edit)
+    status = result if isinstance(result, int) else result.status_code
+    if status == 200:
+        return None
+    if status == 403:
+        return {"code": "FORBIDDEN"}, 403
+    if status == 404:
+        return _NATIVE_REVIEW_NOT_FOUND, 404
+    if status == 400:
+        return {"code": "INVALID_REQUEST"}, 400
+    if status == 413:
+        return {"code": "PAYLOAD_TOO_LARGE"}, 413
+    if status == 422:
+        return {"code": "INVALID_EDIT"}, 422
+    if status == 409:
+        try:
+            body = result.json()
+        except (ValueError, RecursionError):
+            body = None
+        code = body.get("code") if isinstance(body, dict) else None
+        if code not in ("REVISION_CONFLICT", "PLAN_CONFIRMED", "PLAN_INTAKE_MISMATCH"):
+            code = "EDIT_CONFLICT"
+        return {"code": code}, 409
+    return _NATIVE_REVIEW_UNAVAILABLE, 503
+
+
+async def _runtime_contract_review_plan(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+
+    edit = None
+    if request.method == "PATCH":
+        raw = await request.body()
+        if len(raw) > _NATIVE_REVIEW_EDIT_MAX_BYTES:
+            return respond({"code": "PAYLOAD_TOO_LARGE"}, 413)
+        try:
+            edit = _parse_native_review_edit(raw)
+        except (ValueError, RecursionError):
+            return respond({"code": "INVALID_REQUEST"}, 400)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    if command.branch != "intake":
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    binding = _native_review_receipt_plan(command.receipt)
+    if binding is None:
+        return respond({"code": "PLAN_NOT_READY"}, 409)
+    plan_id, min_rev = binding
+    if edit is not None and edit[0] != plan_id:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+    try:
+        with bind_control_tenant(agent_request):
+            if edit is not None:
+                _, expected_rev, body = edit
+                rejection = await _forward_native_review_plan_edit(command, plan_id, body)
+                if rejection is not None:
+                    return respond(*rejection)
+                min_rev = max(min_rev, expected_rev + 1)
+
+            # The PATCH response is not the canonical view (e.g. intake and run metadata).
+            result = await _request_native_review_plan(command, plan_id)
+            status = result if isinstance(result, int) else result.status_code
+            if status in (403, 404):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if status != 200:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            plan = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
+            current = _native_review_receipt_plan(plan)
+            if current is None or current[0] != plan_id or not min_rev <= current[1] <= _NATIVE_REVIEW_MAX_REV:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            digest = plan.get("digest")
+            if (not isinstance(digest, str) or len(digest) != 64
+                    or any(char not in "0123456789abcdef" for char in digest)):
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            await recheck_native_source(command)
+        return respond({"messageId": command.message_id, "status": "plan_ready", "plan": plan})
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, ValueError, RecursionError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
 
 
 async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
