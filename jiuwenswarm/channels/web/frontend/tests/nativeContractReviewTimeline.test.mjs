@@ -156,6 +156,70 @@ test('the original chat shows one published card per immutable report revision',
   } finally { await view.close(); }
 });
 
+test('report details load on explicit open and disappear after material or session access changes', async () => {
+  const identity = { messageId, planId: 'p1', runId: 'run-1' };
+  const experts = ['legal', 'finance'].map((specialty) => ({ ...identity, specialty, expert: specialty + '-v1',
+    memberId: specialty + '-1' }));
+  const members = [coordinator, ...experts.map((payload) => ({ kind: 'member',
+    entity_id: JSON.stringify([identity.runId, payload.memberId]), payload }))];
+  const tasks = members.slice(1).map((item) => ({ ...item, kind: 'task',
+    payload: { ...item.payload, state: 'PENDING_DISPATCH' } }));
+  const reportCard = { kind: 'card', entity_id: 'run-1:report:1', sequence: 8, version: 1,
+    payload: { ...identity, type: 'report', planRev: 2, revision: 1, digest } };
+  const report = { planId: 'p1', rev: 2, revision: 1, digest, bodyVersion: 'V1', requiresReview: true,
+    instruction: '核对第二期付款', opinions: experts.map(({ memberId, expert }, index) => ({
+      member: memberId, expert, attempt: 1, revision: 1, opinion: { findings: [{
+        item: '付款条款', result: index ? '财务意见：需补凭证' : '法务意见：付款前核对', comment: '留存核验结论',
+        basis: { materialId: 'C1', version: 'V1', page: 2, quote: '<b>计量资料核验后支付</b>' },
+      }] },
+    })) };
+  const response = { messageId, runId: 'run-1', view: report };
+  let reportCalls = 0;
+  let next = async () => response;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      return params.session_id === 'original' ? { ...snapshot, highSequence: 8, cards: [planCard, reportCard], members, tasks } : empty;
+    }
+    assert.equal(method, 'contract_review.report');
+    assert.deepEqual(params, { session_id: 'original', messageId, runId: 'run-1', revision: 1 });
+    reportCalls += 1;
+    return next();
+  });
+  const detail = () => view.container.querySelector('[data-testid="contract-review-report-detail"]');
+  const open = 'contract-review-open-report-run-1:report:1';
+  try {
+    await view.render('original');
+    assert.equal(reportCalls, 0);
+    assert.doesNotMatch(view.container.textContent, /核对第二期付款/);
+    await view.click(open);
+    assert.equal(reportCalls, 1);
+    assert.match(detail().textContent, /核对第二期付款/);
+    assert.match(detail().textContent, /legal-v1.*法务意见：付款前核对/);
+    assert.match(detail().textContent, /finance-v1.*财务意见：需补凭证/);
+    assert.match(detail().textContent, /复核中/);
+    assert.match(detail().textContent, /C1.*V1.*第 2 页/);
+    assert.match(detail().textContent, /<b>计量资料核验后支付<\/b>/);
+    assert.equal(detail().querySelector('b'), null);
+    next = async () => { throw Object.assign(new Error('raw private error'), { code: 'NOT_FOUND' }); };
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 1900)));
+    assert.match(view.container.textContent, /报告当前不可查看/);
+    assert.doesNotMatch(view.container.textContent, /计量资料核验后支付|raw private error|核对第二期付款/);
+    await view.render('another');
+    await view.render('original');
+    let delayed;
+    next = () => new Promise((resolve) => { delayed = resolve; });
+    await view.click(open);
+    assert.equal(typeof delayed, 'function');
+    await view.render('different');
+    await act(async () => delayed(response));
+    assert.doesNotMatch(view.container.textContent, /计量资料核验后支付/);
+    await view.render('original');
+    next = async () => ({ ...response, view: { ...report, revision: 2 } });
+    await view.click(open);
+    assert.doesNotMatch(view.container.textContent, /计量资料核验后支付/);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
