@@ -447,6 +447,17 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 "runId": "run-1", "hostInstance": "desktop", "sessionId": "original",
                 "messageId": command.message_id, "members": roster,
             })
+            report_digest = "e" * 64
+            plan["confirmation"]["reports"] = [{"revision": 1, "digest": report_digest}]
+            report = {
+                "revision": 1, "planId": "p1", "rev": 2, "bodyVersion": "V1", "digest": report_digest,
+                "instruction": "核对付款", "requiresReview": False,
+                "opinions": [{"member": "legal-1", "expert": "legal", "attempt": 1, "revision": 1,
+                              "opinion": {"findings": [{"item": "付款条款", "result": "需核对",
+                                  "comment": "计量单需复核", "basis": {"materialId": "C1", "version": "V1",
+                                                                       "page": 1, "quote": "支付依据"}}]}}],
+            }
+            report_failure = None
             graph = {
                 "planId": "p1", "rev": 2, "bodyVersion": "V1",
                 "nodes": [{"id": "C1", "kind": "contract", "label": "合同", "bodyVersion": "V1"},
@@ -477,6 +488,17 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 tail = path.removeprefix("/v1/projects/bridge/runs/run-1/")
                 if tail == "graph":
                     return httpx.Response(200, json=dict(graph, secret="private raw field"))
+                if tail == "reports/1/native":
+                    self.assertEqual({"hostInstance": "desktop", "sessionId": "original",
+                                      "messageId": command.message_id}, dict(request.url.params))
+                    if report_failure == "revoked":
+                        return httpx.Response(404, json={"detail": "private revocation detail"})
+                    if report_failure == "digest":
+                        return httpx.Response(200, json=dict(report, digest="f" * 64))
+                    if report_failure == "foreign-expert":
+                        return httpx.Response(200, json=dict(report, opinions=[
+                            dict(report["opinions"][0], expert="forged-expert")]))
+                    return httpx.Response(200, json=dict(report, private="private report raw data"))
                 if tail == "members/legal-1/attempts":
                     return httpx.Response(200, json=attempts)
                 if tail == "members/legal-1/attempts/1/steps":
@@ -527,6 +549,34 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual("no-store", graph_response.headers["cache-control"])
                         self.assertEqual({"messageId": command.message_id, "runId": "run-1", "view": graph},
                                          graph_response.json()["data"])
+                        report_query = {"runId": "run-1", "revision": 1}
+                        report_route = route + "/report"
+                        self.assertEqual(404, (await client.get(report_route, params=report_query, headers=headers)).status_code)
+                        self.assertFalse(any(path.endswith("/native") for path in calls))
+                        imported = store.read_scoped(root / "contract_review_commands.sqlite", host_id="desktop",
+                                                     actor_id="alice", session_id="original", message_id=command.message_id)
+                        self.assertTrue(store.import_native_confirmation(imported, "run-1", roster, plan_rev=2,
+                                                                         reports={1: report_digest}))
+                        opened_report = await client.get(report_route, params=report_query, headers=headers)
+                        self.assertEqual(200, opened_report.status_code, opened_report.text)
+                        self.assertEqual("no-store", opened_report.headers["cache-control"])
+                        self.assertEqual({"messageId": command.message_id, "runId": "run-1", "view": report},
+                                         opened_report.json()["data"])
+                        before_denied = len(calls)
+                        copied_report = await client.get(report_route, params=report_query,
+                                                        headers={**headers, "x-session-id": "copied"})
+                        self.assertEqual(404, copied_report.status_code)
+                        invalid_report = await client.get(report_route, params=dict(report_query, revision=2147483648),
+                                                          headers=headers)
+                        self.assertEqual(400, invalid_report.status_code)
+                        self.assertEqual(before_denied, len(calls))
+                        for failure, status_code in (("digest", 503), ("foreign-expert", 503), ("revoked", 404)):
+                            report_failure = failure
+                            rejected_report = await client.get(report_route, params=report_query, headers=headers)
+                            self.assertEqual(status_code, rejected_report.status_code, rejected_report.text)
+                            self.assertNotIn("支付依据", rejected_report.text)
+                            self.assertNotIn("private revocation detail", rejected_report.text)
+                        report_failure = None
                         member = {"runId": "run-1", "memberId": "legal-1"}
                         response = await client.get(route + "/attempts", params=member, headers=headers)
                         self.assertEqual(200, response.status_code, response.text)
