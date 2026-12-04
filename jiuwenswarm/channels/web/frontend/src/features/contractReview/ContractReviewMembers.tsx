@@ -200,6 +200,12 @@ function RosterList({ sessionId, roster, request }: {
           ) : (
             <>
               <ExpertDetails expert={selected} showBatch />
+              <AcceptedOpinion
+                key={JSON.stringify([selected.key, selected.activity?.attempt, selected.activity?.opinion])}
+                expert={selected}
+                sessionId={sessionId}
+                request={request}
+              />
               {renderGraph(selected)}
             </>
           )}
