@@ -133,3 +133,56 @@ test('an authoritative revision conflict removes the stale confirm action and re
     assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
   } finally { await view.close(); }
 });
+
+async function waitForNativeReview(condition) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (condition()) return;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  assert.ok(condition(), 'native review status was not reflected in the timeline');
+}
+
+test('a review accepted in the open composer progresses to its plan without a reload', async () => {
+  window.localStorage.clear();
+  const calls = [];
+  let ready = false;
+  const view = await mount(async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'contract_review.snapshot') return ready ? snapshot : empty;
+    if (method === 'contract_review.status') {
+      return ready ? { messageId, status: 'plan_ready', plan } : { messageId, status: 'pending' };
+    }
+    assert.fail(`Unexpected method ${method}`);
+  });
+  const announce = async (sessionId) => act(async () => window.dispatchEvent(new dom.window.CustomEvent('contract-review-submitted', {
+    detail: { sessionId, messageId },
+  })));
+  try {
+    await view.render('original');
+    await announce('another');
+    assert.equal(calls.length, 1);
+    await announce('original');
+    assert.match(view.container.textContent, /拟定会审方案/);
+    ready = true;
+    await waitForNativeReview(() => view.container.querySelector(`[data-testid="contract-review-open-${messageId}"]`));
+    assert.doesNotMatch(view.container.textContent, /拟定会审方案/);
+    assert.ok(calls.some(([method, params]) => method === 'contract_review.status' && params.messageId === messageId
+      && params.session_id === 'original'));
+  } finally { await view.close(); }
+});
+
+test('reload restores recent receipt IDs and shows the scanned PDF page when intake fails', async () => {
+  window.localStorage.clear();
+  window.localStorage.setItem('workswarm.contractReview.pending:original', JSON.stringify([messageId]));
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') return empty;
+    assert.equal(method, 'contract_review.status');
+    assert.deepEqual(params, { session_id: 'original', messageId });
+    return { messageId, status: 'failed', error: { code: 'PDF_PAGE_NO_TEXT', page: 3, detail: 'private path' } };
+  });
+  try {
+    await view.render('original');
+    assert.match(view.container.textContent, /第 3 页/);
+    assert.doesNotMatch(view.container.textContent, /private path/);
+  } finally { await view.close(); window.localStorage.clear(); }
+});
