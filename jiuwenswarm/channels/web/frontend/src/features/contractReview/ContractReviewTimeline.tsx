@@ -712,6 +712,8 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         },
         reset() {
           if (!current || denied) return;
+          // Any LOAD started before this point belongs to an earlier authorization.
+          authorizationEpoch += 1;
           // The view tag moved: drop the cursor, clear and stop the feed, and refetch until an
           // authorized snapshot arrives. Verified receipts stay in memory meanwhile.
           refetchPending = true;
