@@ -594,8 +594,23 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             revoked = False
             wrong_evidence_page = False
             calls = []
+            retry_writes = []
 
             def upstream(request):
+                if request.url.path.endswith("/retry/native"):
+                    self.assertEqual("POST", request.method)
+                    self.assertEqual("/v1/projects/bridge/runs/run-1/members/legal-1/retry/native", request.url.path)
+                    self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                    self.assertEqual({"hostInstance": "desktop", "sessionId": "original",
+                                      "messageId": command.message_id}, dict(request.url.params))
+                    payload = json.loads(request.content)
+                    retry_writes.append(payload)
+                    self.assertEqual({"attempt", "reason", "requestKey"}, set(payload))
+                    self.assertRegex(payload["requestKey"], r"^[0-9a-f]{64}$")
+                    if payload["reason"] == "不同理由":
+                        return httpx.Response(409, json={"code": "RETRY_CONFLICT", "detail": "private write"})
+                    return httpx.Response(200, json={"project": "bridge", "memberId": "legal-1", "attempt": 2,
+                                                       "private": "private write"})
                 self.assertEqual("GET", request.method)
                 self.assertTrue(request.headers["authorization"].startswith("Bearer "))
                 path = request.url.path
@@ -679,6 +694,29 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         report_route = route + "/report"
                         self.assertEqual(404, (await client.get(report_route, params=report_query, headers=headers)).status_code)
                         self.assertFalse(any(path.endswith("/native") for path in calls))
+                        retry = {"runId": "run-1", "memberId": "legal-1", "attempt": 1, "reason": "复核正确条款"}
+                        retry_path = f"/api/v1/contract-review/commands/{command.message_id}/retry"
+                        copied_retry = await client.post(retry_path, json=retry,
+                                                         headers={**headers, "x-session-id": "copied"})
+                        self.assertEqual(404, copied_retry.status_code)
+                        bad_retry = await client.post(retry_path, json=dict(retry, attempt=True), headers=headers)
+                        self.assertEqual(400, bad_retry.status_code)
+                        other_retry = await client.post(retry_path, json=dict(retry, memberId="another"), headers=headers)
+                        self.assertEqual(404, other_retry.status_code)
+                        self.assertEqual([], retry_writes)
+                        for _ in range(2):
+                            accepted_retry = await client.post(retry_path, json=retry, headers=headers)
+                            self.assertEqual(200, accepted_retry.status_code, accepted_retry.text)
+                            self.assertEqual("no-store", accepted_retry.headers["cache-control"])
+                            self.assertEqual({"messageId": command.message_id, "runId": "run-1",
+                                              "memberId": "legal-1", "priorAttempt": 1, "attempt": 2},
+                                             accepted_retry.json()["data"])
+                        self.assertEqual(2, len(retry_writes))
+                        self.assertEqual(retry_writes[0], retry_writes[1])
+                        conflict_retry = await client.post(retry_path, json=dict(retry, reason="不同理由"), headers=headers)
+                        self.assertEqual(409, conflict_retry.status_code)
+                        self.assertNotIn("private write", conflict_retry.text)
+                        self.assertNotEqual(retry_writes[0]["requestKey"], retry_writes[-1]["requestKey"])
                         opinion_route = route + "/opinion"
                         query = {"runId": "run-1", "memberId": "legal-1", "attempt": 1, "revision": 1}
                         before_opinion_reads = len(calls)
