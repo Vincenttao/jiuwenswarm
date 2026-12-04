@@ -290,10 +290,11 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         ContractReviewCommand,
         ContractReviewCommandStore,
         native_intake_binding,
+        native_report_entity_id,
         native_roster_entity_id,
         native_roster_text,
     )
-    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation, _parse_report_ref
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
     from jiuwenswarm.server.runtime.session.contract_review_projection import read_review_snapshot_readonly
 
