@@ -44,6 +44,8 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.evidence` | `GET /api/v1/contract-review/commands/{messageId}/execution/evidence` | 按原会话、批次、成员、尝试、步骤序号及准确的 `ref` 查询引用页，返回材料标识、版本、页码与该页文本。 |
 | `contract_review.retry` | `POST /api/v1/contract-review/commands/{messageId}/retry` | 按 `runId`、`memberId`、当前失败 `attempt` 和 `reason` 确认重试。返回原尝试与新尝试编号。 |
 | `contract_review.opinion` | `GET /api/v1/contract-review/commands/{messageId}/execution/opinion` | 按 `runId`、`memberId`、`attempt`、`revision` 在原会话独立读取已验收的署名意见和授权引文。 |
+| `contract_review.opinion_conflicts` | `GET /api/v1/contract-review/commands/{messageId}/opinion-conflicts` | 原会话按 `runId`、`memberId` 和 `attempt` 读取已采纳及待裁决的意见和当前采纳修订。 |
+| `contract_review.resolve_opinion` | `POST /api/v1/contract-review/commands/{messageId}/opinion-conflicts` | 负责人按同一批次、成员及尝试提交当前采纳修订、待裁决意见摘要、保留或采纳决定与理由。回执含动作及生效意见修订。 |
 | `contract_review.report` | `GET /api/v1/contract-review/commands/{messageId}/execution/report` | 以 `runId` 和 `revision` 打开原会话中已落库的报告修订，返回委托重点、署名意见以及仍有授权的条款引文和位置。 |
 | `contract_review.supplement_decide` | `POST /api/v1/contract-review/commands/{messageId}/supplement-decision` | 负责人在原会话按持久卡片标识提交用途和理由。附件续接原专家任务。正文修订返回正文版本及原批次是否冻结。 |
 
