@@ -69,6 +69,24 @@ def _parse_supplement_requests(value: object, member_ids: set[str]) -> tuple[Nat
     return tuple(requests)
 
 
+def _parse_supplement_decisions(value: object, member_ids: set[str]) -> tuple[NativeSupplementDecision, ...] | None:
+    # An empty list allows historical replay; a malformed list cannot prove it.
+    if not isinstance(value, list):
+        return None
+    decisions = []
+    seen = set()
+    for row in value:
+        decision = NativeSupplementDecision.parse(row)
+        if decision is None or decision.member_id not in member_ids:
+            return None
+        key = (decision.member_id, decision.attempt, decision.submission_id)
+        if key in seen:
+            return None
+        seen.add(key)
+        decisions.append(decision)
+    return tuple(decisions)
+
+
 def _parse_confirmation(
     plan: object, command: ContractReviewCommand, binding: tuple[str, str, str, int],
 ) -> NativeConfirmation | None:
