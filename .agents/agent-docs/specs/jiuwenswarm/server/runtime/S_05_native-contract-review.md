@@ -34,6 +34,7 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.status` | `GET /api/v1/contract-review/commands/{messageId}` | 原会话用稳定消息 ID 读取 `pending`、`failed` 或 `plan_ready`。扫描件无正文时可返回页码，计划回执通过当前 Java 项目授权后返回。补件落库后返回 `supplement_received`，并按原成员、尝试、请求及提交键复查 Java 回执。 |
 | `contract_review.plan` | `GET /api/v1/contract-review/commands/{messageId}/plan` | 读取原委托绑定的最新计划。Java 检查原委托用户及当前项目权限。计划包含候选资格、可增补的专业及已确认的批次 ID。 |
 | `contract_review.revise` | `PATCH /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId`、`rev`、`action`、`specialty`、`reason` 及动作要求的 `expert`。Java 在保存时比对修订号。成功后返回当前计划。 |
+| `contract_review.refresh` | `POST /api/v1/contract-review/commands/{messageId}/plan` | 提交当前展示的 `planId` 和 `rev`。宿主在原委托范围内请求 Java 按现行目录和策略拟定新修订，再读取同一委托的最新计划。刷新只保存计划。 |
 | `contract_review.confirm` | `POST /api/v1/contract-review/commands/{messageId}/confirm` | 提交用户看到的 `planId`、`rev` 和 `digest`。宿主从原委托复核计划标识，再把修订号与摘要交给 Java 裁决。首次确认返回 201，同内容重试返回 200，均包含 `messageId`、`runId`、`memberIds` 和 `replay`。 |
 | `contract_review.snapshot` | `GET /api/v1/contract-review/snapshot` | 从登录主体及来源会话恢复计划引用和协调员，返回 `highSequence`、`viewTag`、`members`、`cards`、`tasks`。确认后包含原会话的专业成员和待派单任务。查看计划正文仍走计划查询。 |
 | `contract_review.events` | `GET /api/v1/contract-review/events` | 按 `after` 读取后续事件，每页 1 至 128 条，携带快照的 `viewTag`，可等待 0 至 4000 毫秒。返回 `nextSequence`、`highSequence` 和 `resetRequired`。 |
@@ -47,6 +48,8 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 | `contract_review.supplement_decide` | `POST /api/v1/contract-review/commands/{messageId}/supplement-decision` | 负责人在原会话按持久卡片标识提交用途和理由。附件续接原专家任务。正文修订返回正文版本及原批次是否冻结。 |
 
 读取和确认时，宿主重查来源会话的所有者、项目及有效性。其他来源或已撤销的项目权限返回 404。Java 统一校验负责人权限、计划修订及摘要，并原子登记批次、成员任务及待派发记录。已存在且尚未确认的过期修订返回 `REVISION_CONFLICT`，专家授权撤销返回 `EXPERT_GRANT_REVOKED`。状态、确认及快照响应禁用缓存，错误只保留供调用方处理的公开字段。
+
+专家授权撤销或目录、策略换版时，客户端保留原方案和具体原因，暂停确认。用户主动刷新后，客户端展示目录与策略版本、专业名单、选中专家及可选候选的变化。负责人须再次确认新修订和摘要才能创建批次。收到刷新成功或确定的修订冲突后，宿主重读并核对同一原委托的计划、受理标识和更高修订号。刷新响应丢失时，重提旧修订可读取已经保存的较新计划。
 
 宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。
 
