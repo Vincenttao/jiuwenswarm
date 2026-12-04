@@ -158,6 +158,20 @@
       "cancel": "Cancel",
       "error": "Could not save the change. Try saving again."
     },
+    "supplement": {
+      "title": "Supplement request",
+      "expert": "Review expert: {{specialty}} · {{expert}}",
+      "role": "Document role: {{role}}",
+      "scope": "Batch {{runId}} · Attempt {{attempt}} · Request {{requestId}}",
+      "reply": "Reply to supplement request",
+      "attachment": "This PDF will be submitted as an attachment. It will not replace the contract text.",
+      "chooseFile": "Choose supplement PDF",
+      "invalidFiles": "Choose one valid PDF no larger than 32 MiB.",
+      "send": "Submit supplement",
+      "sending": "Submitting supplement…",
+      "submitted": "Supplement submitted",
+      "receiptUnknown": "Submission could not be confirmed. Retry the same supplement request with the same PDF."
+    },
     "submission": {
       "chooseFiles": "Choose review PDFs",
       "fileHint": "Choose 1 to 8 PDFs (up to 32 MiB each) and enter your review instructions in the chat box.",
