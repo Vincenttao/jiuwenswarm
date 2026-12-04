@@ -1,0 +1,220 @@
+import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/ui/Button/Button';
+import {
+  ReviewPdfError,
+  reviewPdfFingerprint,
+  reviewPdfRef,
+  submitReviewPdfs,
+  validReviewPdfSelection,
+  type ReviewMaterialRole,
+  type ReviewPdfErrorCode,
+} from './contractReviewPdf';
+
+export interface SupplementCard {
+  id: string;
+  key: string;
+  messageId: string;
+  runId: string;
+  requestId: string;
+  attempt: number;
+  role: ReviewMaterialRole;
+  specialty: string;
+  expert: string;
+}
+
+export type SupplementRequest = (
+  card: SupplementCard,
+  method: string,
+  params: Record<string, unknown>,
+) => Promise<unknown>;
+
+const usageDecision = 'attachment';
+
+export function NativeReviewSupplement({ cards, sessionId, request, canReply }: {
+  cards: SupplementCard[];
+  sessionId: string;
+  request: SupplementRequest;
+  canReply: (card: SupplementCard) => boolean;
+}) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<ReviewPdfErrorCode | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState<ReadonlySet<string>>(() => new Set());
+  const fileInput = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  const mounted = useRef(false);
+  const target = cards.find((card) => card.key === selected);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (selected && !target) {
+      setSelected(null);
+      setFile(null);
+      setError(null);
+    }
+  }, [selected, target]);
+
+  function choose(card: SupplementCard | null) {
+    if (busy.current || (card && (!canReply(card) || submitted.has(card.key)))) return;
+    setSelected(card?.key ?? null);
+    setFile(null);
+    setError(null);
+  }
+
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    if (busy.current) return;
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    const valid = validReviewPdfSelection(files, 1);
+    setFile(valid ? files[0] : null);
+    setError(valid ? null : 'invalidFiles');
+  }
+
+  async function submit(card: SupplementCard) {
+    const isCurrent = () => mounted.current && canReply(card);
+    if (busy.current || card.key !== selected || submitted.has(card.key) || !isCurrent()) return;
+    if (!file || !validReviewPdfSelection([file], 1)) return setError('invalidFiles');
+
+    busy.current = true;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const refs = [await reviewPdfRef(file, card.role)];
+      const fingerprint = await reviewPdfFingerprint(['supplement', card.id, usageDecision], refs);
+      const receipt = await submitReviewPdfs({
+        sessionId,
+        fingerprint,
+        files: [file],
+        refs,
+        isCurrent,
+        request: (method, params) => request(card, method, params),
+        send: (submissionKey, files) => request(card, 'chat.send', {
+          session_id: sessionId,
+          content: '',
+          contract_review: { replyTo: card.id, submissionKey, files, usageDecision },
+        }),
+      });
+      if (receipt && isCurrent()) {
+        // Supplement receipts are not intake receipts and do not restore a plan.
+        setSubmitted((previous) => new Set(previous).add(card.key));
+        setSelected(null);
+        setFile(null);
+      }
+    } catch (error) {
+      if (isCurrent()) setError(error instanceof ReviewPdfError ? error.code : 'error');
+    } finally {
+      busy.current = false;
+      if (mounted.current) setSubmitting(false);
+    }
+  }
+
+  return cards.map((card) => {
+    const active = card.key === target?.key;
+    const accepted = submitted.has(card.key);
+    return (
+      <article
+        key={card.key}
+        className="space-y-2 break-words rounded-lg border border-border bg-card p-3 text-sm text-card-foreground"
+        data-testid="contract-review-supplement-card"
+        data-variant={card.id}
+      >
+        <h3 className="font-semibold" data-testid="contract-review-supplement-title">
+          {t('contractReview.supplement.title')}
+        </h3>
+        <p data-testid="contract-review-supplement-expert">
+          {t('contractReview.supplement.expert', {
+            specialty: t(`contractReview.specialty.${card.specialty}`, { defaultValue: card.specialty }),
+            expert: card.expert,
+          })}
+        </p>
+        <p data-testid="contract-review-supplement-role">
+          {t('contractReview.supplement.role', { role: t(`contractReview.submission.roles.${card.role}`) })}
+        </p>
+        <p className="text-xs text-text-muted" data-testid="contract-review-supplement-scope">
+          {t('contractReview.supplement.scope', { runId: card.runId, attempt: card.attempt, requestId: card.requestId })}
+        </p>
+        {accepted ? (
+          <p role="status" data-testid="contract-review-supplement-receipt">{t('contractReview.supplement.submitted')}</p>
+        ) : (
+          <Button
+            size="sm"
+            data-testid={`contract-review-reply-${card.id}`}
+            aria-expanded={active}
+            disabled={submitting || active}
+            onClick={() => choose(card)}
+          >
+            {t('contractReview.supplement.reply')}
+          </Button>
+        )}
+        {active && (
+          <form
+            className="space-y-2 rounded-lg border border-border p-3"
+            data-testid="contract-review-supplement-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit(card);
+            }}
+          >
+            <p className="text-xs text-text-muted" data-testid="contract-review-supplement-usage">
+              {t('contractReview.supplement.attachment')}
+            </p>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".pdf,application/pdf"
+              hidden
+              aria-label={t('contractReview.supplement.chooseFile')}
+              data-testid="contract-review-supplement-file"
+              disabled={submitting}
+              onChange={chooseFile}
+            />
+            <Button
+              size="sm"
+              data-testid="contract-review-supplement-pick-file"
+              disabled={submitting}
+              onClick={() => fileInput.current?.click()}
+            >
+              {t('contractReview.supplement.chooseFile')}
+            </Button>
+            {file && <p data-testid="contract-review-supplement-filename">{file.name}</p>}
+            {error && (
+              <p role="alert" className="text-danger" data-testid="contract-review-supplement-alert">
+                {t(error === 'error' ? 'contractReview.error'
+                  : error === 'invalidFiles' || error === 'receiptUnknown' ? `contractReview.supplement.${error}`
+                    : `contractReview.submission.${error}`)}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                data-testid="contract-review-send-supplement"
+                disabled={!file}
+                loading={submitting}
+              >
+                {t(submitting ? 'contractReview.supplement.sending' : 'contractReview.supplement.send')}
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                data-testid="contract-review-supplement-cancel"
+                disabled={submitting}
+                onClick={() => choose(null)}
+              >
+                {t('contractReview.edit.cancel')}
+              </Button>
+            </div>
+          </form>
+        )}
+      </article>
+    );
+  });
+}
