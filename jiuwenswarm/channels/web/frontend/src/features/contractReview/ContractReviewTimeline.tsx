@@ -4,6 +4,13 @@ import { Button } from '../../components/ui/Button/Button';
 import { Textarea } from '../../components/ui/Textarea/Textarea';
 import { ContractReviewReport, type ReportRef } from './ContractReviewReport';
 import { NativeReviewSupplement, type SupplementCard, type SupplementRequest } from './ContractReviewSupplement';
+import {
+  ContractReviewSupplementDecision,
+  readSupplementDecisionOutcome,
+  type DecideSupplement,
+  type SupplementDecisionCard,
+  type SupplementDecisionOutcome,
+} from './ContractReviewSupplementDecision';
 import { isReviewMaterialRole, type ReviewRequest } from './contractReviewPdf';
 import {
   publishContractReviewRoster,
