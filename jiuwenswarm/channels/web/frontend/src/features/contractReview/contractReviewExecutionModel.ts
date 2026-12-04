@@ -70,8 +70,7 @@ const maxInt32 = 2_147_483_647;
 
 export function parseEvidenceRef(ref: string) {
   const match = evidenceRefPattern.exec(ref);
-  // JavaScript's $ can also match before a trailing newline.
-  if (!match || match[0] !== ref) return undefined;
+  if (!match) return undefined;
   const [, materialId, versionDigits, pageDigits] = match;
   const version = Number(versionDigits);
   const page = Number(pageDigits);
