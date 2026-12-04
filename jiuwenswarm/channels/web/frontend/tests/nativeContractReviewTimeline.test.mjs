@@ -115,6 +115,47 @@ test('switching chats discards late plan content and reconnecting rechecks acces
   } finally { await view.close(); }
 });
 
+test('the original chat shows one published card per immutable report revision', async () => {
+  let revoked = false;
+  const assignment = { messageId, planId: 'p1', runId: 'run-1', memberId: 'legal-1',
+    specialty: 'legal', expert: 'legal-v1' };
+  const member = { kind: 'member', entity_id: '["run-1","legal-1"]', sequence: 3, version: 1,
+    payload: assignment };
+  const task = { kind: 'task', entity_id: member.entity_id, sequence: 4, version: 1,
+    payload: { ...assignment, state: 'PENDING_DISPATCH' } };
+  const report = { kind: 'card', entity_id: 'run-1:report:1', sequence: 5, version: 1,
+    payload: { type: 'report', messageId, planId: 'p1', planRev: 2, runId: 'run-1', revision: 1, digest,
+      opinion: 'sensitive content must never appear from a card reference' } };
+  const amended = { ...report, entity_id: 'run-1:report:2', sequence: 6,
+    payload: { ...report.payload, revision: 2, digest: 'd'.repeat(64) } };
+  const forged = { ...report, entity_id: 'other-run:report:1', sequence: 7,
+    payload: { ...report.payload, runId: 'other-run' } };
+  const view = await mount(async (method, params) => {
+    assert.equal(method, 'contract_review.snapshot');
+    if (params.session_id !== 'original') return empty;
+    if (revoked) throw Object.assign(new Error('private error'), { code: 'NOT_FOUND' });
+    return { highSequence: 7, cards: [report, planCard, amended, report, forged],
+      members: [coordinator, member], tasks: [task] };
+  });
+  const visible = () => [...view.container.querySelectorAll('[data-testid="contract-review-report-card"]')];
+  try {
+    await view.render('original');
+    assert.equal(visible().length, 2);
+    assert.match(visible()[0].textContent, /报告已发布.*第 1 版/);
+    assert.match(visible()[1].textContent, /报告已发布.*第 2 版/);
+    assert.match(visible()[0].textContent, /Agent-Hub · 会审协调员/);
+    assert.doesNotMatch(view.container.textContent, /sensitive content|other-run/);
+    await view.render('different');
+    assert.equal(visible().length, 0);
+    await view.render('original');
+    assert.equal(visible().length, 2);
+    await view.render('original', false);
+    revoked = true;
+    await view.render('original');
+    assert.equal(visible().length, 0);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
