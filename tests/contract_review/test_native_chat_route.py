@@ -109,7 +109,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             )
             file_ref = "d" * 64
             upload = {"fileRef": file_ref, "filename": f"review-{file_ref}.pdf", "role": "bill-of-quantities"}
-            payload = {"query": "补交第二期计量表", "contract_review": {
+            payload = {"query": "", "contract_review": {
                 "replyTo": card_id, "submissionKey": "supp-1", "usageDecision": "attachment", "files": [upload],
                 "memberId": "legal-1", "project": "other",
             }}
@@ -148,7 +148,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(first, claim.message_id)
                     self.assertEqual({"project": "bridge", "replyTo": card_id, "sourceMessageId": source.message_id,
                                       "planId": "p1", "planRev": 2, "runId": "run-1", **fields}, claim.target)
-                    self.assertEqual({"content": "补交第二期计量表", "usageDecision": "attachment", "files": [upload]},
+                    self.assertEqual({"content": "", "usageDecision": "attachment", "files": [upload]},
                                      claim.message)
                     self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="supplement"))
                     self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="intake"))
