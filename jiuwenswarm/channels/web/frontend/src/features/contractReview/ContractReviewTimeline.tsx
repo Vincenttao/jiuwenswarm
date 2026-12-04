@@ -831,6 +831,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
     return () => {
       current = false;
       clearTimers();
+      stopFeed();
       window.removeEventListener(receiptEvent, onSubmitted);
       publishContractReviewRoster(sessionId, []);
     };
