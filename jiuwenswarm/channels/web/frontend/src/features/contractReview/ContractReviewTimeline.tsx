@@ -514,6 +514,53 @@ function isConflict(code: unknown): boolean {
   );
 }
 
+const selectionBlockCodes = new Map<unknown, SelectionBlock>([
+  ['SELECTION_STALE', 'stale'],
+  ['EXPERT_GRANT_REVOKED', 'revoked'],
+]);
+
+/**
+ * A rejected confirm selection is neither an access revocation nor an ordinary revision conflict,
+ * so it is read before either of those generic classifications. Direct RPC errors and wrapped
+ * error envelopes carry the same code.
+ */
+function readSelectionBlock(value: unknown): SelectionBlock | null {
+  const result = record(value);
+  for (const code of [result?.code, record(result?.error)?.code, record(result?.payload)?.code]) {
+    const reason = selectionBlockCodes.get(code);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/** Describes only what the refresh actually changed, so the owner re-confirms the current plan. */
+function readSelectionChanges(before: ReviewPlan, after: ReviewPlan): SelectionChanges {
+  const next = new Map(after.members.map((member) => [member.specialty, member]));
+  const experts: SpecialtyExpertChange[] = [];
+  for (const member of before.members) {
+    const replacement = next.get(member.specialty);
+    const candidates = replacement?.candidates ?? [];
+    const addedCandidates = candidates.filter((id) => !member.candidates.includes(id));
+    const removedCandidates = member.candidates.filter((id) => !candidates.includes(id));
+    const beforeExpert = member.selectedExpert;
+    const afterExpert = replacement?.selectedExpert ?? null;
+    if (!replacement || beforeExpert !== afterExpert || addedCandidates.length || removedCandidates.length) {
+      experts.push({ specialty: member.specialty, beforeExpert, afterExpert, addedCandidates, removedCandidates });
+    }
+  }
+  const previous = new Set(before.members.map(({ specialty }) => specialty));
+  const current = new Set(after.members.map(({ specialty }) => specialty));
+  return {
+    catalogBefore: before.catalogVersion,
+    catalogAfter: after.catalogVersion,
+    policyBefore: before.policyVersion,
+    policyAfter: after.policyVersion,
+    experts,
+    addedSpecialties: after.members.filter(({ specialty }) => !previous.has(specialty)).map(({ specialty }) => specialty),
+    removedSpecialties: before.members.filter(({ specialty }) => !current.has(specialty)).map(({ specialty }) => specialty),
+  };
+}
+
 const receiptEvent = 'contract-review-submitted';
 const receiptLimit = 32;
 const pollDelayMs = 750;
