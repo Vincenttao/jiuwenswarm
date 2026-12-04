@@ -113,8 +113,11 @@ def _exclude_health_telemetry(scope: Scope) -> bool:
 
 def build_http_app(app_services: AppServices) -> FastAPI:
     """造出 HTTP 应用。业务函数通过工具箱拿服务，不接触 WebSocket 服务器。"""
+    from jiuwenswarm.server.runtime.session.contract_review_consumer import native_review_lifespan
+
     app = FastAPI(
         title="JiuwenSwarm HTTP",
+        lifespan=native_review_lifespan,
         docs_url=None,
         redoc_url=None,
         # Older FastAPI versions accept this extra argument without native telemetry.
