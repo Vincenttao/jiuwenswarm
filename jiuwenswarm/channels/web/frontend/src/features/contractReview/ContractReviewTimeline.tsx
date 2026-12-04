@@ -151,15 +151,6 @@ function readExpert(entity: Record<string, unknown> | undefined): SnapshotExpert
   return { kind: 'expert', key, messageId, planId, runId, memberId, specialty, expert };
 }
 
-interface ReportRef {
-  id: string;
-  messageId: string;
-  planId: string;
-  planRev: number;
-  runId: string;
-  revision: number;
-}
-
 function positiveInt32(value: unknown): value is number {
   return positiveInteger(value) && value <= 0x7fffffff;
 }
@@ -172,7 +163,7 @@ function readReportRef(entityId: unknown, payload: Record<string, unknown>): Rep
     typeof digest !== 'string' || digest.length !== 64 || !/^[0-9a-f]{64}$/.test(digest)
   ) return null;
   const id = `${runId}:report:${revision}`;
-  return entityId === id ? { id, messageId, planId, planRev, runId, revision } : null;
+  return entityId === id ? { id, messageId, planId, planRev, runId, revision, digest } : null;
 }
 
 function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
