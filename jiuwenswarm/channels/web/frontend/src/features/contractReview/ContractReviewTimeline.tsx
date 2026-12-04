@@ -711,7 +711,6 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
               required
               rows={3}
               value={edit.reason}
-              maxLength={maxEditReasonLength}
               disabled={Boolean(pending)}
               data-testid="contract-review-edit-reason"
               onChange={(reason) => setEdit((current) => current && { ...current, reason })}
