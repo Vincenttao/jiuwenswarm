@@ -43,6 +43,10 @@ $env:PROCESSOR_ARCHITECTURE = "AMD64"
 # 覆盖构建通过 UV_PROJECT_ENVIRONMENT 切换到独立测试 venv，结束后精确还原。
 $PreviousUvProjectEnvironment = $env:UV_PROJECT_ENVIRONMENT
 $UvProjectEnvironmentOverridden = $false
+# 覆盖构建还把 uv 的解释器选择固定到 preflight 已验证的 3.11：Windows 上
+# Python 3.13 + PyInstaller 6.22.3 的 hook-distutils.py 会别名到 setuptools
+# distutils，与本项目刻意排除的 distutils 冲突。同样只作用于构建进程，末尾精确还原。
+$PreviousUvPython = $env:UV_PYTHON
 # 覆盖构建的隔离用户数据根同样只作用于构建进程，结束后逐项精确还原。
 $PreviousDataDir = $env:JIUWENSWARM_DATA_DIR
 $PreviousHome = $env:JIUWENSWARM_HOME
