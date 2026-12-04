@@ -286,4 +286,6 @@ class NativeSupplementRunner:
             content = await stack.enter_async_context(aclosing(_multipart(chunks, boundary)))
             uploaded = await self._request("POST", member_path, token, upload_headers=headers, content=content)
         uploaded.raise_for_status()
+        if uploaded.status_code not in (200, 201):
+            raise ValueError("Unexpected native supplement upload status")
         return _receipt(uploaded, supplement.usage)
