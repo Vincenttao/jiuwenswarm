@@ -44,7 +44,8 @@ function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRo
               <dt className="text-text-muted">{t(`contractReview.roster.${action}`)}</dt>
               <dd>
                 {t(`contractReview.roster.${state}`)}
-                {state === 'dispatchAccepted' && taskId && (
+                <div>{t('contractReview.roster.operationKey', { operationKey })}</div>
+                {state === 'dispatchAccepted' && (
                   <div>{t('contractReview.roster.taskId', { taskId })}</div>
                 )}
               </dd>
@@ -59,10 +60,15 @@ function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRo
             {opinion.state === 'ACCEPTED'
               ? t('contractReview.roster.opinionAccepted', { revision: opinion.revision })
               : opinion.state === 'PENDING_REVIEW'
-                ? t('contractReview.roster.opinionPendingReview')
-                : opinion.reasonCode
-                  ? t('contractReview.roster.opinionRejectedWithReason', { reasonCode: opinion.reasonCode })
-                  : t('contractReview.roster.opinionRejected')}
+                ? t('contractReview.roster.opinionPendingReview', { revision: opinion.revision })
+                : opinion.reasonCode === 'CITATION_REJECTED'
+                  ? t('contractReview.roster.opinionCitationRejected', { revision: opinion.revision })
+                  : opinion.reasonCode
+                    ? t('contractReview.roster.opinionRejectedWithReason', {
+                        revision: opinion.revision,
+                        reasonCode: opinion.reasonCode,
+                      })
+                    : t('contractReview.roster.opinionRejected', { revision: opinion.revision })}
           </dd>
         </>
       )}
