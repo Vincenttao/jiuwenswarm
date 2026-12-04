@@ -262,7 +262,9 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
                         patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
                               side_effect=lambda session_id, **_: origin if session_id == "original" else None), \
-                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend), \
+                        patch("jiuwenswarm.server.runtime.session.contract_review_projection.ContractReviewProjectionStore.__init__",
+                              side_effect=AssertionError("opening a snapshot must not initialize a writer")):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                         no_token = {key: value for key, value in headers.items() if key != "x-jiuwen-gateway-internal"}
                         self.assertEqual(403, (await client.get(path, headers=no_token)).status_code)
