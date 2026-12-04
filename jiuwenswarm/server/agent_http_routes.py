@@ -1265,6 +1265,9 @@ async def _runtime_contract_review_execution(
             if member_id is not None and member_id not in roster:
                 return fail(404)
 
+            source = urlencode({
+                "hostInstance": command.host_id, "sessionId": command.session_id, "messageId": command.message_id,
+            })
             report_ref = None
             if kind == "report":
                 revision = detail_number
@@ -1277,18 +1280,22 @@ async def _runtime_contract_review_execution(
                     plan_rev=proof.plan_rev, revision=revision, digest=digest,
                 ):
                     return fail(404)
-                source = urlencode({
-                    "hostInstance": command.host_id, "sessionId": command.session_id, "messageId": command.message_id,
-                })
                 path = f"/runs/{proof.run_id}/reports/{revision}/native?{source}"
                 report_ref = (revision, digest)
+            elif opinion_ref is not None and member_id is not None:
+                attempt, revision = opinion_ref
+                path = (f"/runs/{proof.run_id}/members/{member_id}/attempts/{attempt}"
+                        f"/opinions/{revision}/native?{source}")
 
             result = _native_review_execution_body(await _request_native_review_api(command, path))
             if isinstance(result, int):
-                return fail(503 if report_ref is not None and result == 400 else result)
+                return fail(503 if (report_ref is not None or opinion_ref is not None) and result == 400 else result)
             if report_ref is not None:
                 revision, digest = report_ref
                 view = _public_native_review_report(result, plan_id, proof.plan_rev, revision, digest, roster)
+            elif opinion_ref is not None and member_id is not None:
+                attempt, revision = opinion_ref
+                view = _public_native_review_opinion(result, member_id, attempt, revision, roster)
             elif kind == "graph":
                 view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
             elif evidence_ref is not None:
