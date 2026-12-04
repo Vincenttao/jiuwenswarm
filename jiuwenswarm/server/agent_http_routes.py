@@ -297,6 +297,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     from jiuwenswarm.server.runtime.session.contract_review_commands import (
         ContractReviewCommand,
         ContractReviewCommandStore,
+        NativeSupplementDecision,
         NativeSupplementRequest,
         native_intake_binding,
         native_report_entity_id,
