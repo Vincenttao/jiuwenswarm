@@ -368,6 +368,11 @@ hiddenimports = collect_submodules("jiuwenswarm.server.worker") + lazy_runtime_s
     # The extension loader opens extension.py from disk in frozen builds.
     *collect_submodules("jiuwenswarm.extensions.app_market"),
     "jiuwenswarm.gateway.channel_manager.web.rea_setup_handlers",
+    # The speech extension loads from disk and raises ModuleNotFoundError for its
+    # web RPC handlers, and the full-duplex video path needs the shared
+    # service-error helper; neither is visible to PyInstaller's import graph.
+    "jiuwenswarm.gateway.channel_manager.web.speech_handlers",
+    "jiuwenswarm.common.service_errors",
     "loguru",
     "dotenv",
     "webview",
