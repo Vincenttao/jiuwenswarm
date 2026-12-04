@@ -188,19 +188,16 @@ def _read_binding(directory: _Uploads, name: str) -> bytes:
 
 def _write_binding(directory: _Uploads, name: str, binding: bytes) -> None:
     temporary = f"{name}.{uuid.uuid4().hex}.tmp"
-    with directory.open(temporary, create=True, writable=True) as (stream, _):
-        try:
+    created = False
+    try:
+        with directory.open(temporary, create=True, writable=True) as (stream, _):
+            created = True
             stream.write(binding)
             stream.flush()
             os.fsync(stream.fileno())
-        except BaseException:
-            stream.close()
-            directory.unlink(temporary)
-            raise
-    try:
         directory.publish(temporary, name)
     finally:
-        if directory.exists(temporary):
+        if created and directory.exists(temporary):
             directory.unlink(temporary)
 
 
