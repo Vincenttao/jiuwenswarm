@@ -1238,7 +1238,9 @@ async def _runtime_contract_review_execution(
     if kind not in _NATIVE_REVIEW_EXECUTION_PARAMS:
         return fail(404)
     try:
-        run_id, member_id, detail_number, path, evidence_ref = _native_review_execution_scope(request, kind)
+        run_id, member_id, detail_number, path, evidence_ref, opinion_ref = (
+            _native_review_execution_scope(request, kind)
+        )
     except ValueError:
         return fail(400)
 
