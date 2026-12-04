@@ -369,6 +369,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         imported = ContractReviewCommandStore.read_imported_runs(
             path, host_id=host_id, actor_id=actor, session_id=session_id,
         ) if checks else {}
+        roster_messages = set()
         for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
             for item in items:
                 raw = item.get("payload")
@@ -390,7 +391,9 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                         continue
                     fields["state"] = "PENDING_DISPATCH"
                 public[bucket].append(public_entity(item, kind, entity_id, fields))
-        return public, checks, imported
+                roster_messages.add(message_id)
+        # The separate marker read can see an import committed after the snapshot.
+        return public, checks, {message_id: imported[message_id] for message_id in roster_messages}
 
     try:
         with bind_control_tenant(agent_request):
@@ -451,13 +454,19 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
 
 _NATIVE_REVIEW_MEMBER_STATES = (
     "PENDING_DISPATCH", "DISPATCHING", "PENDING_VERIFICATION", "DISPATCH_FAILED", "IN_REVIEW", "DELIVERED",
+    "DELIVERY_FAILED", "PENDING_REVIEW", "INPUT_REQUIRED", "OWNER_REVIEW", "PENDING_RECONCILIATION", "FAILED",
 )
 _NATIVE_REVIEW_OPERATION_STATES = (
     "PENDING_DISPATCH", "DISPATCHING", "PENDING_VERIFICATION", "ACCEPTED", "DISPATCH_FAILED",
 )
 _NATIVE_REVIEW_OPINION_STATES = ("ACCEPTED", "PENDING_REVIEW", "REJECTED")
 _NATIVE_REVIEW_OPINION_REASONS = (
-    "INVALID_CITATION", "MISSING_CITATION", "CITATION_OUT_OF_RANGE", "MATERIAL_VERSION_MISMATCH", "MISSING_EVIDENCE",
+    "ATTEMPT_MISMATCH", "BASIS_MATERIAL_REQUIRED", "BASIS_PAGE_INVALID", "BASIS_QUOTE_REQUIRED", "BASIS_REQUIRED",
+    "BASIS_VERSION_REQUIRED", "BODY_VERSION_MISMATCH", "CITATION_ERROR", "CITATION_REJECTED", "CONTEXT_MISMATCH",
+    "DIGEST_ERROR", "EXPECTED_REQUIRED", "EXPERT_MISMATCH", "FINDINGS_REQUIRED", "FINDING_EXPLANATION_REQUIRED",
+    "FINDING_INVALID", "FINDING_ITEM_REQUIRED", "FINDING_RESULT_REQUIRED", "INVALID_OPINION", "MATERIALS_REQUIRED",
+    "MATERIAL_INVALID", "MEMBER_MISMATCH", "OPINION_REQUIRED", "REFERENCE_NOT_SUPPLIED", "SCHEMA_UNSUPPORTED",
+    "TASK_MISMATCH", "UNASSIGNED_MATERIAL",
 )
 
 
@@ -497,12 +506,13 @@ def _public_native_review_activity(
                     or type(op_attempt) is not int or op_attempt != attempt
                     or state not in _NATIVE_REVIEW_OPERATION_STATES):
                 continue
-            if key in operations:
+            task_id = operation.get("taskId")
+            if key in operations or (state == "ACCEPTED" and not native_roster_text(task_id)):
                 operations[key] = None
                 continue
             entry = {"operationKey": key, "action": action, "attempt": op_attempt, "state": state}
-            if state == "ACCEPTED" and native_roster_text(operation.get("taskId")):
-                entry["taskId"] = operation["taskId"]
+            if state == "ACCEPTED":
+                entry["taskId"] = task_id
             operations[key] = entry
 
         evidence = {
@@ -514,7 +524,7 @@ def _public_native_review_activity(
             state, revision = opinion.get("state"), opinion.get("revision")
             if state in _NATIVE_REVIEW_OPINION_STATES and type(revision) is int and revision > 0:
                 evidence["opinion"] = {"state": state, "revision": revision}
-                if opinion.get("reasonCode") in _NATIVE_REVIEW_OPINION_REASONS:
+                if state == "REJECTED" and opinion.get("reasonCode") in _NATIVE_REVIEW_OPINION_REASONS:
                     evidence["opinion"]["reasonCode"] = opinion["reasonCode"]
         members[member_id] = evidence
     return {member_id: evidence for member_id, evidence in members.items() if evidence is not None}
