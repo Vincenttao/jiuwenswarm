@@ -30,7 +30,9 @@ class NativeIntakeRunnerTest(unittest.IsolatedAsyncioTestCase):
 
             async def open_file(command, ref):
                 self.assertEqual((command.actor_id, command.session_id), ("alice", "chat"))
-                return str.encode(ref)
+                async def chunks():
+                    yield str.encode(ref)
+                return chunks()
 
             async def receive(request):
                 nonlocal lost_response
