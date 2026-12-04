@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
 from .contract_review_chat_source import with_native_source_lock
-from .contract_review_commands import ContractReviewCommand, ContractReviewCommandStore, native_intake_binding, native_roster_text
+from .contract_review_commands import (
+    ContractReviewCommand,
+    ContractReviewCommandStore,
+    native_intake_binding,
+    native_roster_text,
+)
 from .contract_review_intake_runner import Authorizer
+
+
+@dataclass(frozen=True, slots=True)
+class NativeConfirmation:
+    run_id: str
+    plan_rev: int
+    members: list[dict[str, str]]
+    reports: dict[int, str]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -20,17 +34,29 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _is_digest(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def _parse_report_ref(value: object) -> tuple[int, str] | None:
+    if not isinstance(value, dict):
+        return None
+    revision, digest = value.get("revision"), value.get("digest")
+    if type(revision) is not int or not 1 <= revision <= 2_147_483_647 or not _is_digest(digest):
+        return None
+    return revision, digest
+
+
 def _parse_confirmation(
     plan: object, command: ContractReviewCommand, binding: tuple[str, str, str, int],
-) -> tuple[str, list[dict[str, str]]] | None:
+) -> NativeConfirmation | None:
     project, intake_id, plan_id, min_rev = binding
     if (not isinstance(plan, dict) or plan.get("planId") != plan_id or plan.get("intakeId") != intake_id
             or plan.get("project") != command.target["project"] or plan.get("projectId", project) != project):
         return None
     rev, run_id, digest = plan.get("rev"), plan.get("runId"), plan.get("digest")
     if (type(rev) is not int or not min_rev <= rev <= 2_147_483_647 or not native_roster_text(run_id)
-            or not isinstance(digest, str) or len(digest) != 64
-            or any(char not in "0123456789abcdef" for char in digest)):
+            or not _is_digest(digest)):
         return None
     source = plan.get("confirmation")
     if not isinstance(source, dict) or (
@@ -51,7 +77,19 @@ def _parse_confirmation(
             return None
         seen.add(fields["memberId"])
         confirmed.append(fields)
-    return run_id, confirmed
+
+    raw_reports = source.get("reports", [])
+    if not isinstance(raw_reports, list):
+        return None
+    reports: dict[int, str] = {}
+    for raw in raw_reports:
+        ref = _parse_report_ref(raw)
+        if ref is None:
+            return None
+        revision, report_digest = ref
+        if reports.setdefault(revision, report_digest) != report_digest:
+            return None
+    return NativeConfirmation(run_id, rev, confirmed, reports)
 
 
 async def recover_native_confirmation(
@@ -84,11 +122,12 @@ async def recover_native_confirmation(
     proof = _parse_confirmation(json.loads(response.content, object_pairs_hook=_unique_object), command, binding)
     if proof is None:
         return
-    run_id, members = proof
 
     # Ownership and lifecycle may have changed while the signed GET was in flight.
     await with_native_source_lock(
         command.actor_id, command.session_id,
-        lambda _session, _project: store.import_native_confirmation(command, run_id, members),
+        lambda _session, _project: store.import_native_confirmation(
+            command, proof.run_id, proof.members, plan_rev=proof.plan_rev, reports=proof.reports,
+        ),
         expected_project=project,
     )
