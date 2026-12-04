@@ -502,6 +502,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         ),
         remove: removeReceiptAndCard,
         canReply,
+        canShowSupplementReceipt,
         requestSupplement,
       });
       const roster: ContractReviewRosterMember[] = [];
@@ -512,6 +513,13 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         roster.push(...snapshot.experts);
       }
       publishContractReviewRoster(sessionId, roster);
+    }
+
+    function canShowSupplementReceipt(card: SupplementCard): boolean {
+      // A successful POST may remove the request card before its receipt arrives.
+      return current && !denied && snapshot?.cards.some(({ messageId, planId, rev }) => (
+        messageId === card.messageId && planId === card.planId && rev <= card.planRev
+      )) === true;
     }
 
     function canReply(card: SupplementCard): boolean {
