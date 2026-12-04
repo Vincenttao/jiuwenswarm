@@ -460,7 +460,9 @@ Set-Location $ProjectRoot
 # 覆盖只用于「-Test + 全新打包后端」的本地验证：-FrontendOnly 没有后端，
 # -ReuseBackend 复用旧后端，两者都会让覆盖失去意义，因此直接拒绝。
 $GatewayWheelOverride = -not [string]::IsNullOrWhiteSpace($GatewayWheelPath)
-$GatewayWheelVenvPath = Join-Path $ProjectRoot ".venv-gateway-wheel-test"
+# 覆盖构建的依赖装在仓库内独立测试 venv（由 UV_PROJECT_ENVIRONMENT 指向），
+# 默认 .venv 不被触碰。
+$GatewayWheelVenvPath = Join-Path $ProjectRoot "build\native-gateway-wheel-venv"
 if ($GatewayWheelOverride) {
     if (-not $Test -or $FrontendOnly -or $ReuseBackend) {
         throw "-GatewayWheelPath requires -Test and a fresh backend."
