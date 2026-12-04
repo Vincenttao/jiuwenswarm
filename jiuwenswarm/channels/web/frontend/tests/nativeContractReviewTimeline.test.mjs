@@ -432,6 +432,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
   const calls = [];
   let redacted = false;
   let evidenceRevoked = false;
+  let resolveSecondPage;
   const view = await mount(async (method, params) => {
     if (method === 'contract_review.snapshot') return { ...snapshot, highSequence: 4, members, tasks };
     calls.push([method, params]);
@@ -454,12 +455,15 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
         break;
       case 'contract_review.step':
         result = redacted ? { seq: 1, kind: 'tool', redacted: true } : {
-          seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1', 'C1@V1'],
+          seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1', 'C1@V1:p2', 'C1@V1'],
           occurredAt: '2026-12-04T00:00:00Z', safeError: '示例安全摘要',
         };
         break;
       case 'contract_review.evidence':
         if (evidenceRevoked) throw Object.assign(new Error('不可展示的存储路径'), { code: 'NOT_FOUND' });
+        if (params.ref === 'C1@V1:p2') {
+          return new Promise((resolve) => { resolveSecondPage = resolve; });
+        }
         result = { materialId: 'C1', version: 1, page: 1, text: '引用中的支付条款原文' };
         break;
       default:
@@ -502,6 +506,14 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     assert.match(evidence().textContent, /引用中的支付条款原文/);
     assert.match(evidence().textContent, /第 1 页/);
     assert.deepEqual(calls.at(-1), ['contract_review.evidence', { ...scope, attempt: 1, seq: 1, ref: 'C1@V1:1' }]);
+    await view.click('contract-review-open-evidence-C1@V1:p2');
+    assert.equal(typeof resolveSecondPage, 'function');
+    await view.click('contract-review-open-evidence-C1@V1:1');
+    await act(async () => resolveSecondPage({ messageId, runId: 'run-1', view: {
+      materialId: 'C1', version: 1, page: 2, text: '晚到的第二页原文',
+    } }));
+    assert.match(evidence().textContent, /引用中的支付条款原文/);
+    assert.doesNotMatch(evidence().textContent, /晚到的第二页原文/);
     evidenceRevoked = true;
     await waitForNativeReview(() => !evidence()?.textContent.includes('引用中的支付条款原文'), 240);
     assert.doesNotMatch(view.container.textContent, /不可展示的存储路径/);
