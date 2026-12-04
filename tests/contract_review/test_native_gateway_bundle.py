@@ -19,12 +19,19 @@ def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync(
     assert "--require-native-contract-review" in source[verify:]
     assert "UV_PROJECT_ENVIRONMENT" in source
 
+    assert 'Join-Path $ProjectRoot "build\\native-gateway-wheel-venv"' in source
+    assert 'Join-Path $ProjectRoot "dist\\native-gateway-wheel-test"' in source
+    assert '$BackendDist = Join-Path $DistributionRoot $BuildDistDirName' in source
+    assert '$ElectronAppDir = Join-Path $DistributionRoot "$BuildDisplayName-Electron"' in source
+
 
 def test_gateway_bundle_probes_native_routes_without_a_logged_in_peer(monkeypatch):
     seen = set()
 
-    async def dispatch(channel, *, method, outbound, request_id, **kwargs):
+    async def dispatch(channel, *, method, outbound, request_id, session_id, user_message, params):
         seen.add(method)
+        assert isinstance(session_id, str) and session_id
+        assert user_message.metadata == {}
         assert not getattr(outbound, "verified_user_id", None)
         await channel.send_response(outbound, request_id, ok=False, code="FORBIDDEN")
 
@@ -39,7 +46,7 @@ def test_gateway_bundle_probes_native_routes_without_a_logged_in_peer(monkeypatc
 
 
 def test_gateway_bundle_rejects_a_frozen_gateway_missing_a_native_route(monkeypatch):
-    async def dispatch(channel, *, method, outbound, request_id, **kwargs):
+    async def dispatch(channel, *, method, outbound, request_id, session_id, user_message, params):
         code = "METHOD_NOT_FOUND" if method == "contract_review.refresh" else "FORBIDDEN"
         await channel.send_response(outbound, request_id, ok=False, code=code)
 
