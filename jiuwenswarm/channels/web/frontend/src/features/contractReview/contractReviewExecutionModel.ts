@@ -46,7 +46,7 @@ export async function requestExecutionView(
     (value.sessionId === undefined || value.sessionId === scope.session_id);
   if (!reply || !matches(reply)) return undefined;
   if (unavailable(reply)) throw new ExecutionAccessError();
-  if (reply.messageId !== scope.messageId || reply.runId !== scope.runId) return undefined;
+  if (reply.ok === false || reply.messageId !== scope.messageId || reply.runId !== scope.runId) return undefined;
   const view = record(reply.view);
   if (!view || !matches(view)) return undefined;
   if (unavailable(view)) throw new ExecutionAccessError();
@@ -58,7 +58,14 @@ function text(value: unknown): string | undefined {
 }
 
 function textList(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.flatMap((item) => text(item) ?? [] as string[]))] : [];
+  const refs = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const ref = text(item);
+      if (ref) refs.add(ref);
+    }
+  }
+  return [...refs];
 }
 
 function sequence(value: unknown): number | undefined {
