@@ -839,3 +839,104 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         conflict = await client.post(route, json=dict(body, usageDecision=alternate), headers=headers)
                         self.assertEqual(409, conflict.status_code)
                         self.assertNotIn("private-conflict", conflict.text)
+
+    async def test_native_event_subscription_replays_only_current_authorized_scope_in_order(self):
+        import asyncio
+        import sqlite3
+
+        from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / "contract_review_commands.sqlite"
+            store = ContractReviewCommandStore(db)
+            origin = store.submit("desktop", "alice", "original", "key", "intake",
+                                  {"content": "核对付款", "files": []}, {"project": "bridge"})
+            claim = store.claim(now=10, lease_seconds=5)
+            self.assertTrue(store.complete(origin.message_id, claim.lease_token, {
+                "planId": "p1", "intakeId": "i1", "rev": 1, "digest": "a" * 64,
+            }, now=11))
+            projection = ContractReviewProjectionStore(db)
+            role = {"user_id": "alice", "project_id": "bridge"}
+
+            def replace_card(version):
+                return projection.upsert_review_event(
+                    host_id="desktop", session_id="original", project_id="bridge", event_id=f"card-{version}",
+                    kind="card", entity_id="i1:plan:1", version=version,
+                    payload={"messageId": origin.message_id, "intakeId": "i1", "planId": "p1", "rev": 1,
+                             "private": f"raw-provider-{version}"},
+                )
+
+            def upstream(request):
+                self.assertEqual("GET", request.method)
+                self.assertEqual("/v1/projects/bridge/plans/p1/revisions/1", request.url.path)
+                return httpx.Response(200, json={})
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "gateway-test-token"}
+            event_url = "/api/v1/contract-review/events"
+            async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                               "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "gateway-test-token",
+                                               "REVIEW_API_URL": "http://review.test",
+                                               "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", return_value=role), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://host") as client:
+                        snapshot = await client.get("/api/v1/contract-review/snapshot", headers=headers)
+                        self.assertEqual(200, snapshot.status_code, snapshot.text)
+                        captured = snapshot.json()["data"]
+                        self.assertEqual(2, captured["highSequence"])
+                        tag = captured.get("viewTag")
+                        self.assertRegex(tag or "", r"^[0-9a-f]{64}$")
+                        first = replace_card(2)
+                        self.assertEqual(first, replace_card(2))
+                        self.assertEqual({"status": "applied", "sequence": 4}, replace_card(3))
+
+                        async def events(after, limit=1, wait=0, auth=headers):
+                            return await client.get(event_url, headers=auth, params={
+                                "after": after, "limit": limit, "viewTag": tag, "waitMs": wait,
+                            })
+
+                        old = await events(2)
+                        self.assertEqual(200, old.status_code, old.text)
+                        self.assertEqual("no-store", old.headers["cache-control"])
+                        self.assertEqual({
+                            "after": 2, "nextSequence": 3, "highSequence": 4, "viewTag": tag,
+                            "resetRequired": False, "events": [{"sequence": 3}],
+                        }, old.json()["data"])
+                        current = await events(3)
+                        self.assertEqual({
+                            "after": 3, "nextSequence": 4, "highSequence": 4, "viewTag": tag, "resetRequired": False,
+                            "events": [{"sequence": 4, "entity": {
+                                "kind": "card", "entity_id": "i1:plan:1", "version": 3, "sequence": 4,
+                                "payload": {"messageId": origin.message_id, "intakeId": "i1", "planId": "p1", "rev": 1},
+                            }}],
+                        }, current.json()["data"])
+                        self.assertNotIn("raw-provider", current.text)
+                        other = await events(4, auth=dict(headers, **{"x-session-id": "other"}))
+                        self.assertTrue(other.json()["data"]["resetRequired"])
+                        self.assertEqual([], other.json()["data"]["events"])
+                        invalid = await events(9_007_199_254_740_992)
+                        self.assertEqual(400, invalid.status_code)
+
+                        listener = asyncio.create_task(events(4, wait=1200))
+                        await asyncio.sleep(0.12)
+                        self.assertFalse(listener.done(), "the subscription should wait for a later event")
+                        self.assertEqual({"status": "applied", "sequence": 5}, replace_card(4))
+                        awakened = (await listener).json()["data"]
+                        self.assertEqual(5, awakened["nextSequence"])
+                        self.assertEqual(4, awakened["events"][0]["entity"]["version"])
+
+                        with sqlite3.connect(db) as conn:
+                            conn.execute("DELETE FROM contract_review_events WHERE sequence=3 AND session_id='original'")
+                        gap = (await events(2, limit=5)).json()["data"]
+                        self.assertTrue(gap["resetRequired"])
+                        self.assertEqual([], gap["events"])
+                        role["user_id"] = "another-owner"
+                        revoked = await events(5)
+                        self.assertEqual(404, revoked.status_code)
+                        self.assertNotIn("planId", revoked.text)
