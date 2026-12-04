@@ -160,8 +160,10 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             receipt = {"runId": "run-1", "memberIds": ["legal-1", "finance-1"]}
             project_access = True
             expert_access = True
+            confirmed = False
 
             def java_confirm(request):
+                nonlocal confirmed
                 self.assertEqual("POST", request.method)
                 self.assertEqual("/v1/projects/bridge/plans/P1/confirm", request.url.path)
                 self.assertTrue(request.headers["authorization"].startswith("Bearer "))
@@ -172,7 +174,10 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(403, json={"code": "FORBIDDEN", "message": "private details"})
                 if body != {"rev": 2, "digest": digest}:
                     return httpx.Response(409, json={"code": "REVISION_CONFLICT", "message": "private details"})
-                replay = requests.count(body) > 1
+                if not confirmed and not expert_access:
+                    return httpx.Response(403, json={"code": "EXPERT_GRANT_REVOKED", "detail": "private expert"})
+                replay = confirmed
+                confirmed = True
                 return httpx.Response(200 if replay else 201, json=dict(receipt, replay=replay, token="private"))
 
             with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
@@ -205,17 +210,18 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(409, stale.status_code, stale.text)
                         self.assertEqual("REVISION_CONFLICT", stale.json()["error"]["code"])
                         self.assertNotIn("private", stale.text)
+                        expert_access = False
+                        revoked = await client.post(path, headers=headers, json=confirmation)
+                        self.assertEqual(403, revoked.status_code, revoked.text)
+                        self.assertEqual("EXPERT_GRANT_REVOKED", revoked.json()["error"]["code"])
+                        self.assertNotIn("private expert", revoked.text)
+                        expert_access = True
                         for status, replay in ((201, False), (200, True)):
                             response = await client.post(path, headers=headers, json=confirmation)
                             self.assertEqual(status, response.status_code, response.text)
                             self.assertEqual("no-store", response.headers["cache-control"])
                             self.assertEqual(dict(receipt, replay=replay, messageId=record.message_id),
                                              response.json()["data"])
-                        expert_access = False
-                        revoked = await client.post(path, headers=headers, json=confirmation)
-                        self.assertEqual(403, revoked.status_code, revoked.text)
-                        self.assertEqual("EXPERT_GRANT_REVOKED", revoked.json()["error"]["code"])
-                        self.assertNotIn("private expert", revoked.text)
                         project_access = False
                         self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
                         self.assertEqual(5, len(requests))
