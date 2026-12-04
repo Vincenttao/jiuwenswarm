@@ -1137,22 +1137,75 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
     }
   }
 
+  function blockSelection(value: unknown, displayed: ReviewPlan): boolean {
+    const reason = readSelectionBlock(value);
+    if (!reason) return false;
+    // The last displayed selection stays readable, but it is no longer actionable: only an
+    // explicit refresh may replace it with an authoritative revision.
+    setEdit(null);
+    setState({ kind: 'blocked', plan: displayed, reason, refresh: 'idle' });
+    return true;
+  }
+
   async function confirmPlan() {
     if (busy.current || edit || state.kind !== 'open' || !state.confirmable || !validDigest || missingSpecialist) return;
+    const displayed = state.plan;
     busy.current = true;
     setState({ ...state, pending: 'confirm', failed: undefined });
     try {
       const result = record(await request('contract_review.confirm', {
-        session_id: sessionId, messageId, planId, rev: state.plan.rev, digest,
+        session_id: sessionId, messageId, planId, rev: displayed.rev, digest,
       }));
+      if (blockSelection(result, displayed)) return;
       if (handlePlanFailure(result)) return;
       if (result?.messageId === messageId && nonBlank(result.runId)) {
-        setState({ kind: 'accepted', plan: state.plan, runId: result.runId });
+        setState({ kind: 'accepted', plan: displayed, runId: result.runId });
       } else {
         setState({ ...state, pending: undefined, failed: 'confirm' });
       }
     } catch (error) {
+      if (blockSelection(error, displayed)) return;
       if (!handlePlanFailure(error)) setState({ ...state, pending: undefined, failed: 'confirm' });
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  async function refreshSelection() {
+    if (busy.current || state.kind !== 'blocked' || state.refresh === 'pending') return;
+    const displayed = state.plan;
+    const reason = state.reason;
+    busy.current = true;
+    setState({ kind: 'blocked', plan: displayed, reason, refresh: 'pending' });
+    try {
+      const result = await request('contract_review.refresh', {
+        session_id: sessionId, messageId, planId, rev: displayed.rev,
+      });
+      if (isUnavailable(result)) {
+        onRemove();
+        return;
+      }
+      // A recovered linked revision is always newer than the blocked one; anything else is not
+      // evidence that this selection advanced.
+      const next = readReadyPlan(result, card, displayed.rev + 1);
+      if (next.kind === 'open') {
+        setState({
+          kind: 'open',
+          plan: next.plan,
+          confirmable: next.confirmable,
+          changes: readSelectionChanges(displayed, next.plan),
+        });
+        return;
+      }
+      // Never approve an unusable refresh reply: keep the old selection blocked for a safe retry.
+      setState({ kind: 'blocked', plan: displayed, reason, refresh: 'failed' });
+    } catch (error) {
+      if (isUnavailable(error)) {
+        onRemove();
+        return;
+      }
+      // The refresh protocol recovers an already committed revision, so retrying writes nothing new.
+      setState({ kind: 'blocked', plan: displayed, reason, refresh: 'failed' });
     } finally {
       busy.current = false;
     }
