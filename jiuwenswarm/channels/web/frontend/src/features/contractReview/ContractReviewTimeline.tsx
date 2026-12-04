@@ -485,6 +485,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         snapshot = {
           ...snapshot,
           cards: snapshot.cards.filter((card) => card.messageId !== messageId),
+          reports: snapshot.reports.filter((report) => report.messageId !== messageId),
           experts: snapshot.experts.filter((member) => member.messageId !== messageId),
         };
       }
