@@ -1037,9 +1037,10 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
   const [edit, setEdit] = useState<PlanEdit | null>(null);
   const busy = useRef(false);
   const { messageId, planId } = card;
-  const plan = state.kind === 'open' || state.kind === 'accepted' ? state.plan : null;
+  const plan = state.kind === 'open' || state.kind === 'accepted' || state.kind === 'blocked' ? state.plan : null;
   const pending = state.kind === 'open' && state.pending;
   const failed = state.kind === 'open' && state.failed;
+  const changes = state.kind === 'open' ? state.changes : undefined;
   const digest = plan?.digest;
   const validDigest = typeof digest === 'string' && digest.length === 64 && /^[0-9a-f]{64}$/.test(digest);
   const missingSpecialist = plan && (!plan.members.length || plan.members.some((member) => !member.selectedExpert));
