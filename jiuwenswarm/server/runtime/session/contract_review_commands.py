@@ -134,6 +134,55 @@ def _native_report_event_id(message_id: str, run_id: str, revision: int) -> str:
     return _json(("native:intake:confirmed", message_id, "card", run_id, revision))
 
 
+def _native_roster_event_id(message_id: str, kind: str, run_id: str, member_id: str) -> str:
+    return _json(("native:intake:confirmed", message_id, kind, run_id, member_id))
+
+
+def _native_roster_payload(message_id: str, plan_id: str, run_id: str, member: dict[str, str]) -> dict[str, str]:
+    return {
+        "messageId": message_id, "planId": plan_id, "runId": run_id,
+        "memberId": member["memberId"], "specialty": member["specialty"], "expert": member["expert"],
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSupplementRequest:
+    """The allowlisted fields of one confirmed member's current request."""
+
+    member_id: str
+    attempt: int
+    request_id: str
+    role: str
+
+    @classmethod
+    def parse(cls, value: object) -> NativeSupplementRequest | None:
+        """Validate one request without retaining any other fields."""
+        if not isinstance(value, dict):
+            return None
+        member_id, attempt, request_id, role = (value.get(key) for key in ("memberId", "attempt", "requestId", "role"))
+        if not native_roster_text(member_id) or type(attempt) is not int or not 1 <= attempt <= 2_147_483_647:
+            return None
+        for text in (request_id, role):
+            if not isinstance(text, str) or len(text) > 256 or not native_roster_text(text):
+                return None
+            if len(text.encode("utf-8")) > 256:
+                return None
+        return cls(member_id, attempt, request_id, role)
+
+    def entity_id(self, run_id: str) -> str:
+        """Identify the request independently of its role or plan revision."""
+        identity = _json((run_id, self.member_id, self.attempt, self.request_id))
+        return "supplement-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def card_payload(self, message_id: str, plan_id: str, plan_rev: int, run_id: str) -> dict[str, str | int]:
+        """Build the public card from the request and its scoped plan proof."""
+        return {
+            "type": "supplement-request", "messageId": message_id, "planId": plan_id, "planRev": plan_rev,
+            "runId": run_id, "memberId": self.member_id, "attempt": self.attempt,
+            "requestId": self.request_id, "role": self.role,
+        }
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
@@ -206,14 +255,15 @@ class ContractReviewCommandStore:
         *,
         plan_rev: int | None = None,
         reports: dict[int, str] | None = None,
+        supplement_requests: tuple[NativeSupplementRequest, ...] = (),
     ) -> bool:
         """Project verified confirmation facts; return whether the roster was newly imported."""
         binding = native_intake_binding(command)
         if binding is None or not members:
             raise ValueError("Missing native confirmation binding or roster")
         project, _, plan_id, min_rev = binding
-        if reports and (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647):
-            raise ValueError("Missing confirmed plan revision for native reports")
+        if (reports or supplement_requests) and (type(plan_rev) is not int or not min_rev <= plan_rev <= 2_147_483_647):
+            raise ValueError("Missing confirmed plan revision for native cards")
         message_id = command.message_id
         with self._transaction() as conn:
             row = conn.execute("""
@@ -241,6 +291,27 @@ class ContractReviewCommandStore:
                         "runId": run_id, "revision": revision, "digest": digest,
                     },
                 )
+            if supplement_requests:
+                roster = {member["memberId"]: member for member in members}
+                scope = (command.host_id, command.session_id, project)
+                for request in supplement_requests:
+                    member = roster.get(request.member_id)
+                    if member is None or conn.execute("""
+                        SELECT 1 FROM contract_review_events
+                        WHERE host_id = ? AND session_id = ? AND project_id = ? AND event_id = ?
+                            AND kind = 'member' AND status IN ('applied', 'duplicate') AND payload = ?
+                    """, (
+                        *scope, _native_roster_event_id(message_id, "member", run_id, request.member_id),
+                        _json(_native_roster_payload(message_id, plan_id, run_id, member)),
+                    )).fetchone() is None:
+                        continue
+                    entity_id = request.entity_id(run_id)
+                    upsert_review_event_in_transaction(
+                        conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
+                        event_id=_json(("native:intake:confirmed", message_id, "card", entity_id)),
+                        kind="card", entity_id=entity_id, version=1,
+                        payload=request.card_payload(message_id, plan_id, plan_rev, run_id),
+                    )
             return imported is None
 
     @staticmethod
@@ -255,15 +326,12 @@ class ContractReviewCommandStore:
         message_id = command.message_id
         for member in members:
             member_id = member["memberId"]
-            payload = {
-                "messageId": message_id, "planId": plan_id, "runId": run_id,
-                "memberId": member_id, "specialty": member["specialty"], "expert": member["expert"],
-            }
+            payload = _native_roster_payload(message_id, plan_id, run_id, member)
             for kind in ("member", "task"):
                 event_payload = payload if kind == "member" else {**payload, "state": "PENDING_DISPATCH"}
                 result = upsert_review_event_in_transaction(
                     conn, host_id=command.host_id, session_id=command.session_id, project_id=project,
-                    event_id=_json(("native:intake:confirmed", message_id, kind, run_id, member_id)),
+                    event_id=_native_roster_event_id(message_id, kind, run_id, member_id),
                     kind=kind, entity_id=native_roster_entity_id(run_id, member_id),
                     version=1, payload=event_payload,
                 )
