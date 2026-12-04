@@ -33,22 +33,24 @@ export type SupplementRequest = (
 
 const usageDecision = 'attachment';
 
-export function NativeReviewSupplement({ cards, sessionId, request, canReply }: {
+export function NativeReviewSupplement({ cards, sessionId, request, canReply, canShowReceipt }: {
   cards: SupplementCard[];
   sessionId: string;
   request: SupplementRequest;
   canReply: (card: SupplementCard) => boolean;
+  canShowReceipt: (card: SupplementCard) => boolean;
 }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<ReviewPdfErrorCode | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState<ReadonlySet<string>>(() => new Set());
+  const [submitted, setSubmitted] = useState<ReadonlyMap<string, SupplementCard>>(() => new Map());
   const fileInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const mounted = useRef(false);
-  const target = cards.find((card) => card.key === selected);
+  const activeTarget = useRef<string | null>(null);
+  const targetKey = cards.some((card) => card.key === selected) ? selected : null;
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -56,12 +58,13 @@ export function NativeReviewSupplement({ cards, sessionId, request, canReply }: 
   }, []);
 
   useLayoutEffect(() => {
-    if (selected && !target) {
+    activeTarget.current = targetKey;
+    if (selected && !targetKey) {
       setSelected(null);
       setFile(null);
       setError(null);
     }
-  }, [selected, target]);
+  }, [selected, targetKey]);
 
   function choose(card: SupplementCard | null) {
     if (busy.current || (card && (!canReply(card) || submitted.has(card.key)))) return;
