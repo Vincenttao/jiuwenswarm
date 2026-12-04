@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button/Button';
 import { Textarea } from '../../components/ui/Textarea/Textarea';
 import { ContractReviewReport, type ReportRef } from './ContractReviewReport';
+import { NativeReviewSupplement, type SupplementCard, type SupplementRequest } from './ContractReviewSupplement';
+import { isReviewMaterialRole, type ReviewRequest } from './contractReviewPdf';
 import {
   publishContractReviewRoster,
   reviewCoordinatorId,
