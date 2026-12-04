@@ -10,7 +10,9 @@ def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync(
     source = (Path(__file__).resolve().parents[2] / "scripts/build-electron-exe.ps1").read_text(encoding="utf-8-sig")
     assert "[string]$GatewayWheelPath" in source
     assert '"-GatewayWheelPath requires -Test and a fresh backend."' in source
-    sync = source.index("uv sync --locked --extra dev --extra cua")
+    sync_call = "uv sync --locked --extra dev --extra cua"
+    assert source.count(sync_call) == 1
+    sync = source.index(sync_call)
     override = source.index("uv pip install", sync)
     freeze = source.index("uv run --no-sync pyinstaller", override)
     verify = source.index("verify_gateway_adapter_bundle.py", freeze)
@@ -23,6 +25,12 @@ def test_windows_electron_packages_the_explicit_local_gateway_after_locked_sync(
     assert 'Join-Path $ProjectRoot "dist\\native-gateway-wheel-test"' in source
     assert '$BackendDist = Join-Path $DistributionRoot $BuildDistDirName' in source
     assert '$ElectronAppDir = Join-Path $DistributionRoot "$BuildDisplayName-Electron"' in source
+    assert 'Join-Path (Split-Path -Parent $VenvPython) "uv.exe"' in source
+    assert "/DElectronDistSubdir=" in source
+    inno = (Path(__file__).resolve().parents[2] / "scripts/installer-electron.iss").read_text(encoding="utf-8-sig")
+    assert '#define ElectronDistSubdir "dist"' in inno
+    assert r"OutputDir={#ProjectRoot}\{#ElectronDistSubdir}" in inno
+    assert r'{#ElectronDistSubdir}\{#MyAppName}-Electron\*' in inno
 
 
 def test_gateway_bundle_probes_native_routes_without_a_logged_in_peer(monkeypatch):
