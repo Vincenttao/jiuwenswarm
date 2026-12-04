@@ -742,6 +742,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual({"seq": 2, "redacted": True}, response.json()["data"]["view"])
 
     async def test_owner_supplement_decision_is_bound_to_the_persisted_source_card(self):
+        await self._exercise_owner_supplement_decision("revision")
+
+    async def test_owner_attachment_decision_returns_only_its_public_receipt(self):
+        await self._exercise_owner_supplement_decision("attachment")
+
+    async def _exercise_owner_supplement_decision(self, usage):
         import hashlib
 
         from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
@@ -777,6 +783,10 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 "runId": "run-1", "members": roster, "supplementDecisions": [decision],
             })
             posts = []
+            reason = "负责人已核对用途"
+            expected = {"submissionId": "submission-1", "usageDecision": usage}
+            if usage == "revision":
+                expected.update({"bodyVersion": "V2", "runFrozen": True})
 
             async def upstream(request):
                 self.assertTrue(request.headers["authorization"].startswith("Bearer "))
@@ -788,13 +798,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                  request.url.path)
                 selected = json.loads(await request.aread())
                 posts.append(selected)
-                if selected["usageDecision"] != "revision":
+                if selected["usageDecision"] != usage:
                     return httpx.Response(409, json={"code": "SUBMISSION_ALREADY_DECIDED",
                                                      "detail": "private-conflict"})
-                self.assertEqual({"attempt": 1, "usageDecision": "revision", "reason": "负责人证据确认修订正文"}, selected)
+                self.assertEqual({"attempt": 1, "usageDecision": usage, "reason": reason}, selected)
                 plan["confirmation"]["supplementDecisions"] = []
-                return httpx.Response(200, json={"submissionId": "submission-1", "usageDecision": "revision",
-                                                 "bodyVersion": "V2", "runFrozen": True,
+                return httpx.Response(200, json={**expected, "operationKey": "private-op",
                                                  "private": "database-diagnostic"})
 
             with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
@@ -802,7 +811,7 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
                        "x-jiuwen-gateway-internal": "gateway-test-token"}
             route = f"/api/v1/contract-review/commands/{initial.message_id}/supplement-decision"
-            body = {"cardId": card_id, "usageDecision": "revision", "reason": "负责人证据确认修订正文"}
+            body = {"cardId": card_id, "usageDecision": usage, "reason": reason}
             async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as backend:
                 with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
                                               "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "gateway-test-token",
@@ -821,11 +830,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         accepted = await client.post(route, json=body, headers=headers)
                         self.assertEqual(200, accepted.status_code, accepted.text)
                         self.assertEqual("no-store", accepted.headers["cache-control"])
-                        self.assertEqual({"messageId": initial.message_id, "cardId": card_id,
-                                          "submissionId": "submission-1", "usageDecision": "revision",
-                                          "bodyVersion": "V2", "runFrozen": True}, accepted.json()["data"])
+                        self.assertEqual({"messageId": initial.message_id, "cardId": card_id, **expected},
+                                         accepted.json()["data"])
+                        self.assertNotIn("private-op", accepted.text)
                         restarted = await client.post(route, json=body, headers=headers)
                         self.assertEqual(accepted.json()["data"], restarted.json()["data"])
-                        conflict = await client.post(route, json=dict(body, usageDecision="attachment"), headers=headers)
+                        alternate = "revision" if usage == "attachment" else "attachment"
+                        conflict = await client.post(route, json=dict(body, usageDecision=alternate), headers=headers)
                         self.assertEqual(409, conflict.status_code)
                         self.assertNotIn("private-conflict", conflict.text)
