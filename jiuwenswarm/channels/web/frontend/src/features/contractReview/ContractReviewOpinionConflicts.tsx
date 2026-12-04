@@ -130,8 +130,11 @@ function readResolutionReceipt(value: unknown, scope: ResolutionScope, choice: C
   if (messageId !== scope.messageId || runId !== scope.runId || memberId !== scope.memberId) return undefined;
   if (attempt !== scope.attempt || receipt.digest !== choice.digest || decision !== choice.decision) return undefined;
   if (receipt.expectedRevision !== expectedRevision) return undefined;
-  // Adopting advances the opinion and restoring keeps it, so a receipt may only move forward.
-  return positiveInt32(revision) && revision >= expectedRevision ? { revision } : undefined;
+  if (!positiveInt32(revision)) return undefined;
+  // The receipt must name the exact revision the decision produces: adopting advances the
+  // opinion by one and restoring keeps the reviewed revision. Anything else is not this write.
+  const produced = choice.decision === 'adopt' ? expectedRevision + 1 : expectedRevision;
+  return revision === produced ? { revision } : undefined;
 }
 
 export function ContractReviewOpinionConflicts({ sessionId, expert, request }: {
