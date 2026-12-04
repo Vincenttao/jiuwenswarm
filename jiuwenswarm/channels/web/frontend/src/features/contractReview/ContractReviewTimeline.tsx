@@ -1205,6 +1205,10 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
       // Never approve an unusable refresh reply: keep the old selection blocked for a safe retry.
       setState({ kind: 'blocked', plan: displayed, reason, refresh: 'failed' });
     } catch (error) {
+      if (readSelectionBlock(error)) {
+        setState({ kind: 'blocked', plan: displayed, reason, refresh: 'failed' });
+        return;
+      }
       if (isUnavailable(error)) {
         onRemove();
         return;
