@@ -2,7 +2,32 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 export const reviewCoordinatorId = 'review-coordinator';
 
-type ReviewExpert = {
+export type ReviewDispatchState =
+  | 'pendingDispatch' | 'dispatching' | 'pendingVerification' | 'dispatchAccepted' | 'dispatchFailed';
+
+export type ReviewMemberState = Exclude<ReviewDispatchState, 'dispatchAccepted'> | 'delivered' | 'failed';
+
+type ReviewOperation = {
+  operationKey: string;
+  action: 'admit' | 'resume';
+} & (
+  | { state: 'dispatchAccepted'; taskId?: string }
+  | { state: Exclude<ReviewDispatchState, 'dispatchAccepted'>; taskId?: never }
+);
+
+type ReviewOpinion =
+  | { state: 'ACCEPTED'; revision: number }
+  | { state: 'PENDING_REVIEW' }
+  | { state: 'REJECTED'; reasonCode?: string };
+
+export type ContractReviewActivity = {
+  attempt: number;
+  memberState?: ReviewMemberState;
+  operations: ReviewOperation[];
+  opinion?: ReviewOpinion;
+};
+
+export type ContractReviewRosterExpert = {
   kind: 'expert';
   key: string;
   messageId: string;
@@ -11,11 +36,13 @@ type ReviewExpert = {
   memberId: string;
   specialty: string;
   expert: string;
+  taskState: ReviewMemberState;
+  activity?: ContractReviewActivity;
 };
 
 export type ContractReviewRosterMember =
   | { kind: 'coordinator'; key: typeof reviewCoordinatorId; displayName: string }
-  | ReviewExpert;
+  | ContractReviewRosterExpert;
 
 type Roster = readonly ContractReviewRosterMember[];
 const emptyRoster: Roster = [];
