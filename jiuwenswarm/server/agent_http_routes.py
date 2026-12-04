@@ -489,6 +489,17 @@ async def _runtime_contract_review_receipt(
     if isinstance(receipt, dict) and "code" not in receipt:
         plan_id, rev = receipt.get("planId"), receipt.get("rev")
         if isinstance(plan_id, str) and plan_id.strip() and type(rev) is int and rev > 0:
+            try:
+                with bind_control_tenant(agent_request):
+                    verified = await _verify_native_review_plan(command, plan_id, rev)
+            except PermissionError:
+                verified = 404
+            except (OSError, ValueError):
+                verified = 503
+            if verified == 404:
+                return respond(not_found, 404)
+            if verified != 200:
+                return respond({"code": "CONTRACT_REVIEW_UNAVAILABLE"}, 503)
             return respond({**payload, "status": "plan_ready", "plan": receipt})
     code = receipt.get("code") if isinstance(receipt, dict) else None
     if code not in ("FORBIDDEN", "PDF_PAGE_NO_TEXT", "UPSTREAM_REJECTED"):
