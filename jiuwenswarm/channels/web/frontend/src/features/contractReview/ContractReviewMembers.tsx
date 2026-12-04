@@ -1,15 +1,22 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MemberListItem } from '../../components/teamArea/MemberListItem';
+import { Button } from '../../components/ui/Button/Button';
+import { webRequest } from '../../services/webClient';
+import { ContractReviewExecution } from './ContractReviewExecution';
+import type { ExecutionRequest } from './contractReviewExecutionModel';
 import {
   useContractReviewRoster,
   type ContractReviewRosterExpert,
   type ContractReviewRosterMember,
 } from './contractReviewRoster';
 
-export function ContractReviewMembers({ sessionId }: { sessionId: string }) {
+export function ContractReviewMembers({ sessionId, request = webRequest }: {
+  sessionId: string;
+  request?: ExecutionRequest;
+}) {
   const roster = useContractReviewRoster(sessionId);
-  return roster.length ? <RosterList key={sessionId} roster={roster} /> : null;
+  return roster.length ? <RosterList key={sessionId} sessionId={sessionId} roster={roster} request={request} /> : null;
 }
 
 function expertState({ activity, taskState }: ContractReviewRosterExpert) {
@@ -76,23 +83,31 @@ function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRo
   );
 }
 
-function CoordinatorDetails({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
+function batchKey({ runId, messageId, planId }: ContractReviewRosterExpert) {
+  return JSON.stringify([runId, messageId, planId]);
+}
+
+function CoordinatorDetails({ roster, renderGraph }: {
+  roster: readonly ContractReviewRosterMember[];
+  renderGraph: (expert: ContractReviewRosterExpert) => ReactNode;
+}) {
   const { t } = useTranslation();
-  const batches = new Map<string, { runId: string; experts: ContractReviewRosterExpert[] }>();
+  const batches = new Map<string, ContractReviewRosterExpert[]>();
   for (const member of roster) {
     if (member.kind !== 'expert') continue;
-    const key = JSON.stringify([member.runId, member.messageId, member.planId]);
-    const batch = batches.get(key);
-    if (batch) batch.experts.push(member);
-    else batches.set(key, { runId: member.runId, experts: [member] });
+    const key = batchKey(member);
+    const experts = batches.get(key);
+    if (experts) experts.push(member);
+    else batches.set(key, [member]);
   }
 
   return (
     <>
       <p className="text-text-muted">{t('contractReview.roster.coordinator')}</p>
-      {[...batches].map(([key, { runId, experts }]) => (
+      {[...batches].map(([key, experts]) => (
         <div key={key} className="space-y-2 border-t border-border pt-2">
-          <h4 className="font-semibold">{t('contractReview.roster.batchId')}: {runId}</h4>
+          <h4 className="font-semibold">{t('contractReview.roster.batchId')}: {experts[0].runId}</h4>
+          {renderGraph(experts[0])}
           {experts.map((expert) => (
             <Fragment key={expert.key}>
               <h5 className="font-medium">
@@ -107,18 +122,46 @@ function CoordinatorDetails({ roster }: { roster: readonly ContractReviewRosterM
   );
 }
 
-function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
+function RosterList({ sessionId, roster, request }: {
+  sessionId: string;
+  roster: readonly ContractReviewRosterMember[];
+  request: ExecutionRequest;
+}) {
   const { t } = useTranslation();
+  const graphId = useId();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [openBatch, setOpenBatch] = useState<{ key: string; request: ExecutionRequest } | null>(null);
   const selected = roster.find((member) => member.key === selectedKey);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (selectedKey !== null && !selected) setSelectedKey(null);
-  }, [selected, selectedKey]);
+    if (openBatch && (!selected || openBatch.request !== request ||
+      !roster.some((member) => member.kind === 'expert' && batchKey(member) === openBatch.key))) {
+      setOpenBatch(null);
+    }
+  }, [openBatch, request, roster, selected, selectedKey]);
 
   function displayName(member: ContractReviewRosterMember) {
     return member.kind === 'coordinator'
       ? member.displayName
       : t(`contractReview.specialty.${member.specialty}`, { defaultValue: member.specialty });
+  }
+
+  function renderGraph(expert: ContractReviewRosterExpert) {
+    const key = batchKey(expert);
+    const open = openBatch?.key === key && openBatch.request === request;
+    return (
+      <div className="space-y-2">
+        <Button size="sm" aria-expanded={open} aria-controls={open ? graphId : undefined}
+          data-testid={`contract-review-open-graph-${expert.runId}`}
+          onClick={() => setOpenBatch(open ? null : { key, request })}>
+          {t(`contractReview.execution.${open ? 'close' : 'open'}`, { runId: expert.runId })}
+        </Button>
+        {open && (
+          <ContractReviewExecution key={key} id={graphId} sessionId={sessionId} request={request}
+            messageId={expert.messageId} runId={expert.runId} planId={expert.planId} />
+        )}
+      </div>
+    );
   }
 
   return (
@@ -130,7 +173,10 @@ function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] 
             key={member.key}
             compact
             selected={member.key === selectedKey}
-            onClick={() => setSelectedKey(member.key)}
+            onClick={() => {
+              if (member.key !== selectedKey) setOpenBatch(null);
+              setSelectedKey(member.key);
+            }}
             member={{
               id: member.key,
               member_id: expert ? `${expert.runId}:${expert.memberId}` : member.key,
@@ -149,9 +195,12 @@ function RosterList({ roster }: { roster: readonly ContractReviewRosterMember[] 
         >
           <h3 className="font-semibold">{displayName(selected)}</h3>
           {selected.kind === 'coordinator' ? (
-            <CoordinatorDetails roster={roster} />
+            <CoordinatorDetails roster={roster} renderGraph={renderGraph} />
           ) : (
-            <ExpertDetails expert={selected} showBatch />
+            <>
+              <ExpertDetails expert={selected} showBatch />
+              {renderGraph(selected)}
+            </>
           )}
         </div>
       )}
