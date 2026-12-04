@@ -349,6 +349,11 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                     other = dict(headers, **{"x-session-id": "other"})
                     denied = await client.post(chat_path, headers=other, json=data)
                     self.assertEqual(409, denied.status_code)
+                    alias = {"query": data["query"], "contract_review": {"submissionKey": "alias", "files": [
+                        {"fileRef": "legacy-alias", "filename": filename, "role": "contract"},
+                    ]}}
+                    denied_alias = await client.post(chat_path, headers=headers, json=alias)
+                    self.assertEqual(409, denied_alias.status_code, denied_alias.text)
                     accepted = await client.post(chat_path, headers=headers, json=data)
                     self.assertEqual(202, accepted.status_code, accepted.text)
                     retry = await client.post(chat_path, headers=headers, json=data)
