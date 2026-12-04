@@ -1,4 +1,10 @@
 {
+  "contractReviewProgress": {
+    "pending": "正在拟定会审方案…",
+    "failed": "未能生成会审方案，请检查材料后重试。",
+    "pdfPageNoText": "无法从扫描版 PDF 提取文字，请上传可搜索的 PDF 后重试。",
+    "pdfPageNoTextAtPage": "无法从扫描版 PDF 的第 {{page}} 页提取文字，请上传可搜索的 PDF 后重试。"
+  },
   "contractReview": {
     "title": "合同会审",
     "open": "查看会审方案",
