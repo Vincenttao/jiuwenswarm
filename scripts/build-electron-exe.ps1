@@ -1225,6 +1225,24 @@ if ($DoSign) {
     Write-Host "Signature: not applied; this installer is for local testing only" -ForegroundColor Yellow
 }
 } finally {
+    # 覆盖构建的隔离数据根逐项还原：构建前未设置的变量重新移除，其余精确复原。
+    if ($GatewayWheelDataOverridden) {
+        if ($null -eq $PreviousDataDir) {
+            Remove-Item Env:\JIUWENSWARM_DATA_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:JIUWENSWARM_DATA_DIR = $PreviousDataDir
+        }
+        if ($null -eq $PreviousHome) {
+            Remove-Item Env:\JIUWENSWARM_HOME -ErrorAction SilentlyContinue
+        } else {
+            $env:JIUWENSWARM_HOME = $PreviousHome
+        }
+        if ($null -eq $PreviousDataLayout) {
+            Remove-Item Env:\JIUWENSWARM_DATA_LAYOUT -ErrorAction SilentlyContinue
+        } else {
+            $env:JIUWENSWARM_DATA_LAYOUT = $PreviousDataLayout
+        }
+    }
     if ($UvProjectEnvironmentOverridden) {
         if ($null -eq $PreviousUvProjectEnvironment) {
             Remove-Item Env:\UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
