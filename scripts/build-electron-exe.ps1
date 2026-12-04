@@ -1256,6 +1256,12 @@ if ($DoSign) {
         } else {
             $env:UV_PROJECT_ENVIRONMENT = $PreviousUvProjectEnvironment
         }
+        # uv 解释器选择与测试 venv 同属一个覆盖作用域，逐项精确还原。
+        if ($null -eq $PreviousUvPython) {
+            Remove-Item Env:\UV_PYTHON -ErrorAction SilentlyContinue
+        } else {
+            $env:UV_PYTHON = $PreviousUvPython
+        }
     }
     if ($null -eq $PreviousProcessorArchitecture) {
         Remove-Item Env:\PROCESSOR_ARCHITECTURE -ErrorAction SilentlyContinue
