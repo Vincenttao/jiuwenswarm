@@ -201,6 +201,7 @@ function isConflict(code: unknown): boolean {
   return (
     code === 'CONFLICT' ||
     code === 'PLAN_CONFLICT' ||
+    code === 'PLAN_CONFIRMED' ||
     code === 'REVISION_CONFLICT' ||
     code === 'SELECTION_STALE' ||
     code === 'EDIT_CONFLICT' ||
