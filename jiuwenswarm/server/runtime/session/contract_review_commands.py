@@ -130,6 +130,10 @@ def native_report_entity_id(run_id: str, revision: int) -> str:
     return f"{run_id}:report:{revision}"
 
 
+def _native_report_event_id(message_id: str, run_id: str, revision: int) -> str:
+    return _json(("native:intake:confirmed", message_id, "card", run_id, revision))
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
