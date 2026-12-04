@@ -15,6 +15,8 @@ export interface SupplementCard {
   id: string;
   key: string;
   messageId: string;
+  planId: string;
+  planRev: number;
   runId: string;
   requestId: string;
   attempt: number;
