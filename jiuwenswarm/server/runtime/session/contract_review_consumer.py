@@ -59,8 +59,14 @@ def _queues():
             yield key, queue
 
 
-async def _poll(client: httpx.AsyncClient, host_id: str, signing_key: bytes) -> None:
+async def _poll(
+    client: httpx.AsyncClient, host_id: str, signing_key: bytes, *, recovery: bool = False,
+) -> None:
+    from .contract_review_intake_runner import SourceForbidden
+    from .contract_review_recovery import recover_native_confirmation
+
     authorizer = partial(authorize_native_intake, signing_key=signing_key)
+    cursors: dict[Path, tuple[int, int]] = {}
     while True:
         try:
             for tenant, queue in _queues():
@@ -74,16 +80,39 @@ async def _poll(client: httpx.AsyncClient, host_id: str, signing_key: bytes) -> 
                         ):
                             continue
                         store = await asyncio.to_thread(ContractReviewCommandStore, queue)
-                        runner = NativeIntakeRunner(store, client, authorizer, open_native_upload)
-                        # Bound the whole attempt, not just each individual HTTP operation.
-                        async with asyncio.timeout(55):
-                            await runner.run_once(finish_forbidden=True, host_id=host_id)
+                        if recovery:
+                            cursor = cursors.get(queue)
+                            after, through = cursor if cursor is not None else (0, None)
+                            page, ceiling = await asyncio.to_thread(
+                                store.read_recovery_page, host_id, after=after, through=through,
+                            )
+                            if not page or page[-1][0] == ceiling:
+                                cursors.pop(queue, None)
+                            else:
+                                cursors[queue] = (page[-1][0], ceiling)
+
+                            async def recover(command):
+                                try:
+                                    async with asyncio.timeout(12):
+                                        await recover_native_confirmation(store, client, authorizer, command)
+                                except SourceForbidden:
+                                    pass
+                                except Exception as exc:
+                                    logger.warning("Native review confirmation deferred (%s)", type(exc).__name__)
+
+                            # One bounded page per tenant per pass. A slow read does not
+                            # hold back other confirmations in the page or the intake lane.
+                            await asyncio.gather(*(recover(command) for _, command in page))
+                        else:
+                            runner = NativeIntakeRunner(store, client, authorizer, open_native_upload)
+                            # Bound the whole attempt, not just each individual HTTP operation.
+                            async with asyncio.timeout(55):
+                                await runner.run_once(finish_forbidden=True, host_id=host_id)
                 except Exception as exc:
-                    # Leave the lease to expire. Retrying uses the same durable message ID.
                     logger.warning("Native review attempt deferred (%s)", type(exc).__name__)
         except OSError as exc:
             logger.warning("Native review queue scan deferred (%s)", type(exc).__name__)
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.5 if recovery else 0.25)
 
 
 @asynccontextmanager
@@ -95,10 +124,15 @@ async def native_review_lifespan(_app):
         yield
         return
     async with httpx.AsyncClient(base_url=api_url, timeout=10, trust_env=False) as client:
-        task = asyncio.create_task(_poll(client, host_id, signing_key), name="native-contract-review")
+        tasks = (
+            asyncio.create_task(_poll(client, host_id, signing_key), name="native-contract-review"),
+            asyncio.create_task(_poll(client, host_id, signing_key, recovery=True), name="native-review-recovery"),
+        )
         try:
             yield
         finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with suppress(asyncio.CancelledError):
+                    await task
