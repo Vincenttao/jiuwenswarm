@@ -258,7 +258,10 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
     const key = JSON.stringify([id, expert.key, planRev, attempt, requestId, role]);
     const previous = supplements.get(id);
     if (previous === undefined) {
-      supplements.set(id, { id, key, messageId, runId, attempt, requestId, role, specialty: expert.specialty, expert: expert.expert });
+      supplements.set(id, {
+        id, key, messageId, planId, planRev, runId, attempt, requestId, role,
+        specialty: expert.specialty, expert: expert.expert,
+      });
     } else if (previous?.key !== key) {
       // One opaque ID must not refer to two different assignments or requests.
       supplements.set(id, null);
