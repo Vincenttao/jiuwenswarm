@@ -85,18 +85,20 @@ def _response_object(response: httpx.Response) -> dict[str, Any]:
     return body
 
 
-def _receipt(response: httpx.Response, usage: str) -> dict[str, str]:
+def _receipt(response: httpx.Response, usage: str, *, from_lookup: bool = False) -> dict[str, str]:
     body = _response_object(response)
     submission, operation = body.get("submissionId"), body.get("operationKey")
-    if (body.get("usageDecision") != usage or {"code", "error"} & body.keys()
+    decision = body.get("usageDecision")
+    decided = from_lookup and usage == "pending" and decision in ("attachment", "revision")
+    if ((decision != usage and not decided) or {"code", "error"} & body.keys()
             or not isinstance(submission, str) or not _RECEIPT_ID.fullmatch(submission)
-            or (operation is None and usage != "pending")
+            or (operation is None and decision not in ("pending", "revision"))
             or (operation is not None and (not isinstance(operation, str) or not _RECEIPT_ID.fullmatch(operation)))):
         # A malformed success can hide a committed upload. Retry by lookup, never by
         # issuing another upload in this attempt.
         raise ValueError("Invalid native supplement receipt")
-    receipt = {"submissionId": submission, "usageDecision": usage}
-    if operation is not None:
+    receipt = {"submissionId": submission, "usageDecision": decision}
+    if operation is not None and decision != "revision":
         receipt["operationKey"] = operation
     return receipt
 
