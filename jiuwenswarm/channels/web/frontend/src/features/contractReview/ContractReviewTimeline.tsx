@@ -92,8 +92,22 @@ function readPlan(plan: Record<string, unknown>): ReviewPlan | null {
   return { instruction: plan.instruction, digest: typeof plan.digest === 'string' ? plan.digest : null, members };
 }
 
+const accessCodes = new Set([
+  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'UNAUTHORIZED', 'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED',
+]);
+
 function isAccessError(code: unknown): boolean {
-  return code === 'NOT_FOUND' || code === 'FORBIDDEN' || code === 'PERMISSION_DENIED' || code === 'UNAUTHORIZED';
+  return typeof code === 'string' && accessCodes.has(code);
+}
+
+function isUnavailable(value: unknown): boolean {
+  const result = record(value);
+  return (
+    isAccessError(result?.code) ||
+    isAccessError(record(result?.error)?.code) ||
+    result?.status === 'tombstoned' ||
+    result?.status === 'permission_denied'
+  );
 }
 
 function isConflict(code: unknown): boolean {
@@ -105,6 +119,42 @@ function isConflict(code: unknown): boolean {
   );
 }
 
+const receiptEvent = 'contract-review-submitted';
+const receiptLimit = 32;
+const pollDelayMs = 750;
+
+type ReceiptProgress = { kind: 'pending' } | { kind: 'failed'; scanned: boolean; page: number | null };
+type Receipt = { progress: ReceiptProgress | null; timer?: number };
+
+interface TimelineView {
+  request: ReviewRequest;
+  snapshot: ReturnType<typeof readSnapshot>;
+  progress: { messageId: string; state: ReceiptProgress }[];
+  remove: (messageId: string) => void;
+}
+
+function isReceiptId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 32 && /^[0-9a-f]{32}$/i.test(value);
+}
+
+function recentReceiptIds(values: unknown[]): string[] {
+  const ids = new Set<string>();
+  for (let index = values.length - 1; index >= 0 && ids.size < receiptLimit; index--) {
+    const id = values[index];
+    if (isReceiptId(id)) ids.add(id);
+  }
+  return [...ids].reverse();
+}
+
+function parseReceiptIds(raw: string | null): string[] {
+  try {
+    const values: unknown = JSON.parse(raw ?? 'null');
+    return Array.isArray(values) ? recentReceiptIds(values) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function ContractReviewTimeline({ sessionId, connected, request }: TimelineProps) {
   if (!connected || !sessionId) return null;
   return <SessionReviewTimeline key={sessionId} sessionId={sessionId} request={request} />;
@@ -112,38 +162,223 @@ export function ContractReviewTimeline({ sessionId, connected, request }: Timeli
 
 function SessionReviewTimeline({ sessionId, request }: { sessionId: string; request: ReviewRequest }) {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot] = useState<ReturnType<typeof readSnapshot> | null>(null);
+  const [view, setView] = useState<TimelineView | null>(null);
 
   useEffect(() => {
+    setView(null);
+    const storageKey = `workswarm.contractReview.pending:${sessionId}`;
+    const receipts = new Map<string, Receipt>();
+    const unavailable = new Set<string>();
+    let snapshot: TimelineView['snapshot'] | null = null;
     let current = true;
-    async function loadSnapshot() {
+    let denied = false;
+    let snapshotSequence = 0;
+    let snapshotInFlight = false;
+    let snapshotTimer: number | undefined;
+
+    try {
+      for (const id of parseReceiptIds(window.localStorage.getItem(storageKey))) {
+        receipts.set(id, { progress: { kind: 'pending' } });
+      }
+    } catch {
+      // Live submissions still work when browser storage is blocked.
+    }
+
+    function updateStorage(update: (ids: string[]) => string[]) {
       try {
-        const value = await request('contract_review.snapshot', { session_id: sessionId });
-        if (current) setSnapshot(readSnapshot(value));
+        const storage = window.localStorage;
+        const raw = storage.getItem(storageKey);
+        const ids = recentReceiptIds(update(parseReceiptIds(raw)));
+        const next = ids.length ? JSON.stringify(ids) : null;
+        if (next === raw) return;
+        if (next === null) storage.removeItem(storageKey);
+        else storage.setItem(storageKey, next);
       } catch {
-        if (current) setSnapshot(null);
+        // Receipt persistence is best effort.
       }
     }
+
+    function publish() {
+      setView(snapshot && {
+        request,
+        snapshot,
+        progress: [...receipts].flatMap(([messageId, { progress }]) =>
+          progress ? [{ messageId, state: progress }] : [],
+        ),
+        remove: removeReceiptAndCard,
+      });
+    }
+
+    function removeReceiptAndCard(messageId: string) {
+      if (!current || denied) return;
+      unavailable.add(messageId);
+      window.clearTimeout(receipts.get(messageId)?.timer);
+      receipts.delete(messageId);
+      updateStorage((ids) => ids.filter((id) => id !== messageId));
+      if (snapshot) snapshot = { ...snapshot, cards: snapshot.cards.filter((card) => card.messageId !== messageId) };
+      publish();
+    }
+
+    function clearTimers() {
+      window.clearTimeout(snapshotTimer);
+      for (const receipt of receipts.values()) window.clearTimeout(receipt.timer);
+    }
+
+    function denySession() {
+      denied = true;
+      clearTimers();
+      receipts.clear();
+      snapshot = null;
+      updateStorage(() => []);
+      publish();
+    }
+
+    async function loadSnapshot() {
+      const sequence = ++snapshotSequence;
+      snapshotInFlight = true;
+      try {
+        const value = await request('contract_review.snapshot', { session_id: sessionId });
+        if (!current || denied) return;
+        if (isUnavailable(value)) {
+          denySession();
+          return;
+        }
+        if (sequence !== snapshotSequence) return;
+
+        const firstSnapshot = snapshot === null;
+        const next = readSnapshot(value);
+        snapshot = { ...next, cards: next.cards.filter((card) => !unavailable.has(card.messageId)) };
+        if (firstSnapshot) {
+          updateStorage((ids) => [...ids, ...receipts.keys()]);
+          for (const [id, receipt] of receipts) void poll(id, receipt);
+        } else {
+          const completed = new Set(snapshot.cards.filter(({ messageId }) => receipts.get(messageId)?.progress === null)
+            .map(({ messageId }) => messageId));
+          if (completed.size) updateStorage((ids) => ids.filter((id) => !completed.has(id)));
+        }
+        publish();
+      } catch (error) {
+        if (!current || denied) return;
+        if (isUnavailable(error)) {
+          denySession();
+        } else if (sequence === snapshotSequence && !snapshot && receipts.size) {
+          snapshotTimer = window.setTimeout(() => {
+            snapshotTimer = undefined;
+            void loadSnapshot();
+          }, pollDelayMs);
+        }
+      } finally {
+        if (sequence === snapshotSequence) snapshotInFlight = false;
+      }
+    }
+
+    async function poll(messageId: string, receipt: Receipt) {
+      const isCurrent = () => current && !denied && receipts.get(messageId) === receipt;
+      if (!isCurrent() || !snapshot || receipt.progress?.kind !== 'pending') return;
+      try {
+        const result = record(await request('contract_review.status', { session_id: sessionId, messageId }));
+        if (!isCurrent()) return;
+        if ((result?.messageId === undefined || result.messageId === messageId) && isUnavailable(result)) {
+          removeReceiptAndCard(messageId);
+          return;
+        }
+        if (result?.messageId === messageId) {
+          if (result.status === 'plan_ready') {
+            // Status is not a timeline card. Only the native snapshot can supply one.
+            receipt.progress = null;
+            publish();
+            void loadSnapshot();
+            return;
+          }
+          if (result.status === 'failed') {
+            const error = record(result.error);
+            const scanned = error?.code === 'PDF_PAGE_NO_TEXT';
+            const page = error?.page;
+            receipt.progress = {
+              kind: 'failed',
+              scanned,
+              page: scanned && typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : null,
+            };
+            // Retain only the ID so a later visit can recheck and display the failure safely.
+            publish();
+            return;
+          }
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (isUnavailable(error)) {
+          removeReceiptAndCard(messageId);
+          return;
+        }
+      }
+      receipt.timer = window.setTimeout(() => void poll(messageId, receipt), pollDelayMs);
+    }
+
+    function onSubmitted(event: Event) {
+      const detail = record((event as CustomEvent<unknown>).detail);
+      if (!current || detail?.sessionId !== sessionId || !isReceiptId(detail.messageId)) return;
+      const { messageId } = detail;
+      if (denied || unavailable.has(messageId)) {
+        updateStorage((ids) => denied ? [] : ids.filter((id) => id !== messageId));
+        return;
+      }
+      if (receipts.has(messageId)) return;
+      if (receipts.size >= receiptLimit) {
+        const oldest = receipts.keys().next().value;
+        if (oldest !== undefined) {
+          window.clearTimeout(receipts.get(oldest)?.timer);
+          receipts.delete(oldest);
+        }
+      }
+      const receipt: Receipt = { progress: { kind: 'pending' } };
+      receipts.set(messageId, receipt);
+      if (snapshot) {
+        updateStorage((ids) => [...ids, messageId]);
+        publish();
+        void poll(messageId, receipt);
+      } else if (!snapshotInFlight && snapshotTimer === undefined) {
+        void loadSnapshot();
+      }
+    }
+
+    window.addEventListener(receiptEvent, onSubmitted);
     void loadSnapshot();
     return () => {
       current = false;
+      clearTimers();
+      window.removeEventListener(receiptEvent, onSubmitted);
     };
   }, [request, sessionId]);
 
-  if (!snapshot?.cards.length) return null;
+  if (view?.request !== request || (!view.snapshot.cards.length && !view.progress.length)) return null;
+  const { snapshot, progress, remove } = view;
   return (
     <section className="my-3 space-y-2" aria-label={t('contractReview.title')} data-testid="contract-review-timeline">
-      {snapshot.coordinator && <p className="text-sm font-semibold text-text">{snapshot.coordinator}</p>}
+      {snapshot.cards.length > 0 && snapshot.coordinator && <p className="text-sm font-semibold text-text">{snapshot.coordinator}</p>}
+      {progress.map(({ messageId, state }) => (
+        <p
+          key={messageId}
+          role={state.kind === 'pending' ? 'status' : 'alert'}
+          className={state.kind === 'pending' ? 'text-sm text-text-muted' : 'text-sm text-danger'}
+          data-testid="chat-panel-contract-review-receipt"
+          data-variant={messageId}
+        >
+          {state.kind === 'pending'
+            ? t('contractReviewProgress.pending')
+            : !state.scanned
+              ? t('contractReviewProgress.failed')
+              : state.page === null
+                ? t('contractReviewProgress.pdfPageNoText')
+                : t('contractReviewProgress.pdfPageNoTextAtPage', { page: state.page })}
+        </p>
+      ))}
       {snapshot.cards.map((card) => (
         <ReviewCard
           key={JSON.stringify([card.messageId, card.planId, card.rev])}
           card={card}
           sessionId={sessionId}
           request={request}
-          onRemove={() => setSnapshot((current) => current && {
-            ...current,
-            cards: current.cards.filter((item) => item !== card),
-          })}
+          onRemove={() => remove(card.messageId)}
         />
       ))}
     </section>
