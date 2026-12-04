@@ -1591,9 +1591,8 @@ def _public_native_review_conflict_resolution(
     expected_revision: int, digest: str, decision: str,
 ) -> dict[str, Any]:
     """Keep only the fields that prove Java committed this exact resolution."""
-    if (("runId" in body and body["runId"] != run_id)
-            or ("memberId" in body and body["memberId"] != member_id)
-            or ("attempt" in body and (type(body["attempt"]) is not int or body["attempt"] != attempt))):
+    if (body.get("runId") != run_id or body.get("memberId") != member_id
+            or type(body.get("attempt")) is not int or body["attempt"] != attempt):
         raise ValueError("Native opinion conflict resolution does not match the requested run")
     resolved = _native_review_report_fields(body, {
         "expectedRevision": int, "digest": str, "decision": str, "revision": int,
@@ -1602,6 +1601,10 @@ def _public_native_review_conflict_resolution(
         expected_revision, digest, decision,
     ):
         raise ValueError("Native opinion conflict resolution does not match the request")
+    # Adopt commits the next revision; restore re-commits the revision the caller was shown.
+    expected_result_revision = expected_revision + 1 if decision == "adopt" else expected_revision
+    if resolved["revision"] != expected_result_revision:
+        raise ValueError("Native opinion conflict resolution does not match the committed revision")
     return {
         "messageId": message_id, "runId": run_id, "memberId": member_id, "attempt": attempt,
         "expectedRevision": expected_revision, "digest": digest, "decision": decision,
