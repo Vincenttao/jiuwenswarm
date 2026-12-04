@@ -402,6 +402,39 @@ def _trusted_contract_review_source(request: Request, agent_request: AgentReques
     ))
 
 
+def _native_review_http_client(base_url: str):
+    import httpx
+
+    return httpx.AsyncClient(base_url=base_url, timeout=10, trust_env=False)
+
+
+async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
+    import os
+    from urllib.parse import quote
+
+    import httpx
+
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import authorize_native_intake
+
+    base_url = os.getenv("REVIEW_API_URL", "").strip()
+    signing_key = os.getenv("REVIEW_WORKBENCH_SIGNING_KEY", "").encode("utf-8")
+    if not base_url or not signing_key:
+        return 503
+    project = command.target["project"]
+    if project in (".", "..") or plan_id in (".", ".."):
+        return 404
+    token = await authorize_native_intake(command, signing_key)
+    path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}/revisions/{rev}"
+    try:
+        async with _native_review_http_client(base_url) as client:
+            result = await client.get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return 503
+    if result.status_code in (401, 403, 404):
+        return 404
+    return 200 if result.is_success else 503
+
+
 async def _runtime_contract_review_receipt(
     request: Request, agent_request: AgentRequest, message_id: str,
 ) -> JSONResponse:
