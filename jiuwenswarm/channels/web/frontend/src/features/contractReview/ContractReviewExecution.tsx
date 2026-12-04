@@ -411,7 +411,9 @@ function StepEvidence({ scope, request, refs }: {
         <p className="text-text-muted">{t(`${copy}.noRefs`)}</p>
       )}
       {active && (
-        <EvidencePreview key={active.ref} id={previewId} scope={scope} selection={active} request={request} onClose={close} />
+        <EvidencePreview
+          key={active.ref} id={previewId} scope={scope} selection={active} request={request} onClose={close}
+        />
       )}
     </>
   );
