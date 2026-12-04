@@ -125,6 +125,11 @@ def native_roster_entity_id(run_id: str, member_id: str) -> str:
     return _json((run_id, member_id))
 
 
+def native_report_entity_id(run_id: str, revision: int) -> str:
+    """Identify one immutable report revision in the card projection."""
+    return f"{run_id}:report:{revision}"
+
+
 class ContractReviewCommandStore:
     """One row per submitted message; only lease and receipt fields change."""
 
