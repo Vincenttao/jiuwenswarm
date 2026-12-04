@@ -533,20 +533,34 @@ function readSelectionBlock(value: unknown): SelectionBlock | null {
   return null;
 }
 
+/** Candidate pools span active members and optional additions, so a specialty can change without a roster slot. */
+function candidatePools(plan: ReviewPlan): Map<string, string[]> {
+  const pools = new Map<string, string[]>();
+  for (const { specialty, candidates } of [...plan.members, ...plan.additions]) {
+    const known = pools.get(specialty) ?? [];
+    pools.set(specialty, [...known, ...candidates.filter((id) => !known.includes(id))]);
+  }
+  return pools;
+}
+
 /** Describes only what the refresh actually changed, so the owner re-confirms the current plan. */
 function readSelectionChanges(before: ReviewPlan, after: ReviewPlan): SelectionChanges {
-  const next = new Map<string, ReviewMember>();
-  for (const member of after.members) next.set(member.specialty, member);
+  const previousPools = candidatePools(before);
+  const nextPools = candidatePools(after);
+  const previousExpert = new Map(before.members.map((member): [string, string | null] =>
+    [member.specialty, member.selectedExpert]));
+  const currentExpert = new Map(after.members.map((member): [string, string | null] =>
+    [member.specialty, member.selectedExpert]));
   const experts: SpecialtyExpertChange[] = [];
-  for (const member of before.members) {
-    const replacement = next.get(member.specialty);
-    const candidates = replacement?.candidates ?? [];
-    const addedCandidates = candidates.filter((id) => !member.candidates.includes(id));
-    const removedCandidates = member.candidates.filter((id) => !candidates.includes(id));
-    const beforeExpert = member.selectedExpert;
-    const afterExpert = replacement?.selectedExpert ?? null;
-    if (!replacement || beforeExpert !== afterExpert || addedCandidates.length || removedCandidates.length) {
-      experts.push({ specialty: member.specialty, beforeExpert, afterExpert, addedCandidates, removedCandidates });
+  for (const specialty of new Set([...previousPools.keys(), ...nextPools.keys()])) {
+    const candidates = previousPools.get(specialty) ?? [];
+    const replacement = nextPools.get(specialty) ?? [];
+    const addedCandidates = replacement.filter((id) => !candidates.includes(id));
+    const removedCandidates = candidates.filter((id) => !replacement.includes(id));
+    const beforeExpert = previousExpert.get(specialty) ?? null;
+    const afterExpert = currentExpert.get(specialty) ?? null;
+    if (beforeExpert !== afterExpert || addedCandidates.length || removedCandidates.length) {
+      experts.push({ specialty, beforeExpert, afterExpert, addedCandidates, removedCandidates });
     }
   }
   const previous = new Set(before.members.map(({ specialty }) => specialty));
