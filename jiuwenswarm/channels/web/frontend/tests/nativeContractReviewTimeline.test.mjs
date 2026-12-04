@@ -1140,7 +1140,7 @@ for (const [code, reason] of [
   });
 }
 
-for (const decision of ['adopt', 'restore', 'revoked']) {
+for (const decision of ['adopt', 'restore', 'revoked', 'revised']) {
   test(`the pending owner reviews both native opinions and explicitly records ${decision}`, async () => {
     const assignment = { messageId, planId: 'p1', runId: 'run-1', memberId: 'legal-1',
       specialty: 'legal', expert: 'legal-v1' };
@@ -1155,12 +1155,18 @@ for (const decision of ['adopt', 'restore', 'revoked']) {
     const conflictDigest = 'c'.repeat(64);
     const decisions = [];
     let revoked = false;
+    let revised = false;
     const view = await mount(async (method, params) => {
       if (method === 'contract_review.snapshot') return params.session_id === 'original'
         ? { ...snapshot, highSequence: 5, members: [coordinator, member], tasks: [task] } : empty;
       if (method === 'contract_review.opinion_conflicts') {
         assert.deepEqual(params, read);
         if (revoked) throw Object.assign(new Error('private grant detail'), { code: 'NOT_FOUND' });
+        if (revised) {
+          return { messageId, runId: 'run-1', view: { runId: 'run-1', memberId: 'legal-1', attempt: 2,
+            currentRevision: 2, accepted: { ...artifact('另一位负责人已复核'), revision: 2 },
+            conflicts: [{ ...artifact('须先核对第二期付款附件'), digest: conflictDigest }] } };
+        }
         return { messageId, runId: 'run-1', view: { runId: 'run-1', memberId: 'legal-1', attempt: 2,
           currentRevision: 1, accepted: artifact('保留计量条件'),
           conflicts: [{ ...artifact('须先核对第二期付款附件'), digest: conflictDigest }] } };
@@ -1186,13 +1192,20 @@ for (const decision of ['adopt', 'restore', 'revoked']) {
         assert.equal(element('contract-review-confirm-resolution'), null);
         return;
       }
-      await view.click(`contract-review-conflict-${decision}`);
+      await view.click(`contract-review-conflict-${decision === 'revised' ? 'adopt' : decision}`);
       assert.equal(element('contract-review-confirm-resolution').disabled, true);
       const reason = element('contract-review-resolution-reason');
       await act(async () => {
         Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reason, '附件补充了复核依据');
         reason.dispatchEvent(new window.Event('input', { bubbles: true }));
       });
+      if (decision === 'revised') {
+        revised = true;
+        await waitForNativeReview(() => element('contract-review-conflicts-notice')?.dataset.variant === 'stale', 160);
+        assert.equal(element('contract-review-confirm-resolution'), null);
+        assert.equal(decisions.length, 0);
+        return;
+      }
       await view.click('contract-review-confirm-resolution');
       assert.deepEqual(decisions, [{ ...read, expectedRevision: 1, digest: conflictDigest,
         decision, reason: '附件补充了复核依据' }]);
