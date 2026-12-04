@@ -168,10 +168,10 @@ function readReportRef(entityId: unknown, payload: Record<string, unknown>): Rep
   if (
     !nonBlank(messageId) || !nonBlank(planId) || !nonBlank(runId) ||
     !positiveInt32(planRev) || !positiveInt32(revision) ||
-    typeof digest !== 'string' || digest.length !== 64 || !/^[0-9a-f]{64}$/.test(digest) ||
-    entityId !== `${runId}:report:${revision}`
+    typeof digest !== 'string' || digest.length !== 64 || !/^[0-9a-f]{64}$/.test(digest)
   ) return null;
-  return { id: entityId, messageId, planId, planRev, runId, revision };
+  const id = `${runId}:report:${revision}`;
+  return entityId === id ? { id, messageId, planId, planRev, runId, revision } : null;
 }
 
 function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
