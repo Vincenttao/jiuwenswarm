@@ -741,6 +741,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           return;
         }
 
+        refetchPending = false;
         const firstSnapshot = snapshot === null;
         // A tagged snapshot seeds the ordered feed; an untagged one keeps the legacy poll.
         rawSnapshot = readFeedSnapshot(value) ?? null;
