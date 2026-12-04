@@ -22,11 +22,13 @@ interface SpecialtyCandidates {
   candidates: string[];
 }
 
+type ClauseEvidence = { page: number | null; quote: string };
+
 interface ReviewMember extends SpecialtyCandidates {
   selectedExpert: string | null;
   requiredByPolicy: boolean;
   reason: string | null;
-  evidence: { page: number | null; quote: string }[];
+  evidence: ClauseEvidence[];
 }
 
 interface ReviewPlan {
@@ -35,6 +37,7 @@ interface ReviewPlan {
   instruction: string;
   members: ReviewMember[];
   additions: SpecialtyCandidates[];
+  pendingDecisions: Map<string, ClauseEvidence[]>;
 }
 
 type CardState =
@@ -87,22 +90,48 @@ function eligibleCandidates(values: unknown): string[] {
   return [...ids];
 }
 
+function readEvidence(value: unknown): ClauseEvidence | null {
+  const item = record(value);
+  if (!item || !nonBlank(item.quote)) return null;
+  return { page: typeof item.page === 'number' ? item.page : null, quote: item.quote };
+}
+
+function readPendingDecisions(value: unknown): ReviewPlan['pendingDecisions'] {
+  const assessment = record(value);
+  const decisions = new Map<string, ClauseEvidence[]>();
+  if (Array.isArray(assessment?.needsConfirmation)) {
+    for (const specialty of assessment.needsConfirmation) {
+      if (nonBlank(specialty)) decisions.set(specialty, []);
+    }
+  }
+  if (Array.isArray(assessment?.evidence)) {
+    for (const value of assessment.evidence) {
+      const specialty = record(value)?.specialty;
+      const evidence = readEvidence(value);
+      if (nonBlank(specialty) && evidence) decisions.get(specialty)?.push(evidence);
+    }
+  }
+  return decisions;
+}
+
 function readPlan(plan: Record<string, unknown>, rev: number): ReviewPlan | null {
   if (!nonBlank(plan.instruction) || !Array.isArray(plan.members)) return null;
+  const pendingDecisions = readPendingDecisions(plan.assessment);
   const members: ReviewMember[] = [];
   const specialties = new Set<string>();
   for (const value of plan.members) {
     const member = record(value);
     if (!member || !nonBlank(member.specialty) || specialties.has(member.specialty)) return null;
     specialties.add(member.specialty);
-    const evidence: ReviewMember['evidence'] = [];
+    const evidence: ClauseEvidence[] = [];
     if (Array.isArray(member.evidence)) {
       for (const value of member.evidence) {
-        const item = record(value);
-        if (item && nonBlank(item.quote)) {
-          evidence.push({ page: typeof item.page === 'number' ? item.page : null, quote: item.quote });
-        }
+        const item = readEvidence(value);
+        if (item) evidence.push(item);
       }
+    }
+    for (const item of pendingDecisions.get(member.specialty) ?? []) {
+      if (!evidence.some(({ page, quote }) => page === item.page && quote === item.quote)) evidence.push(item);
     }
     members.push({
       specialty: member.specialty,
@@ -130,6 +159,7 @@ function readPlan(plan: Record<string, unknown>, rev: number): ReviewPlan | null
     digest: typeof plan.digest === 'string' ? plan.digest : null,
     members,
     additions,
+    pendingDecisions,
   };
 }
 
