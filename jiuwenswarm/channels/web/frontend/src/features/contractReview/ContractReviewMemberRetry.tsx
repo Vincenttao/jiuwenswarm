@@ -68,7 +68,8 @@ export function readRetryScope(sessionId: string, expert: ContractReviewRosterEx
   const activity = expert.activity;
   if (!activity || activity.retryable !== true || activity.memberState !== 'deliveryFailed') return null;
   const { attempt } = activity;
-  if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt < 1) return null;
+  if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt)) return null;
+  if (attempt < 1 || attempt >= 0x7fffffff) return null;
   return {
     sessionId,
     messageId: expert.messageId,
