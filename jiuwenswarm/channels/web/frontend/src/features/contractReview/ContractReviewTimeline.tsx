@@ -535,7 +535,8 @@ function readSelectionBlock(value: unknown): SelectionBlock | null {
 
 /** Describes only what the refresh actually changed, so the owner re-confirms the current plan. */
 function readSelectionChanges(before: ReviewPlan, after: ReviewPlan): SelectionChanges {
-  const next = new Map(after.members.map((member) => [member.specialty, member]));
+  const next = new Map<string, ReviewMember>();
+  for (const member of after.members) next.set(member.specialty, member);
   const experts: SpecialtyExpertChange[] = [];
   for (const member of before.members) {
     const replacement = next.get(member.specialty);
