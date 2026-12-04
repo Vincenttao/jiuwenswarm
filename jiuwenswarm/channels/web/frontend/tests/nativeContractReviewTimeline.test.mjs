@@ -1090,3 +1090,48 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     assert.equal(evidence(), null);
   } finally { await view.close(); }
 });
+
+for (const [code, reason] of [
+  ['SELECTION_STALE', /目录或审查策略已更新/],
+  ['EXPERT_GRANT_REVOKED', /专家授权已撤销/],
+]) {
+  test(`a blocked ${code} selection refreshes in the same chat and requires explicit confirmation`, async () => {
+    const updates = [];
+    const next = { ...plan, rev: 3, digest: 'c'.repeat(64), catalogVersion: 'catalog-2',
+      members: [plan.members[0], { ...plan.members[1], selectedExpert: 'legal-2' }] };
+    const view = await mount(async (method, params) => {
+      if (method === 'contract_review.snapshot') return snapshot;
+      if (method === 'contract_review.plan') return {
+        messageId, status: 'plan_ready', plan: { ...plan, catalogVersion: 'catalog-1' },
+      };
+      updates.push([method, params]);
+      if (method === 'contract_review.refresh') return { messageId, status: 'plan_ready', plan: next };
+      assert.equal(method, 'contract_review.confirm');
+      if (params.rev === 2) throw Object.assign(new Error('private upstream detail'),
+        { code, status: code === 'SELECTION_STALE' ? 409 : 403 });
+      return { messageId, runId: 'run-new' };
+    });
+    try {
+      await view.render('original');
+      await view.click(`contract-review-open-${messageId}`);
+      await view.click(`contract-review-confirm-${messageId}`);
+      assert.match(view.container.textContent, reason);
+      assert.doesNotMatch(view.container.textContent, /private upstream detail/);
+      assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
+      await view.click(`contract-review-refresh-${messageId}`);
+      assert.deepEqual(updates, [
+        ['contract_review.confirm', { session_id: 'original', messageId, planId: 'p1', rev: 2, digest }],
+        ['contract_review.refresh', { session_id: 'original', messageId, planId: 'p1', rev: 2 }],
+      ]);
+      const changes = view.container.querySelector('[data-testid="contract-review-selection-changes"]');
+      assert.ok(changes);
+      assert.match(changes.textContent, /legal-1.*legal-2/);
+      assert.match(changes.textContent, /catalog-1.*catalog-2/);
+      assert.doesNotMatch(view.container.textContent, /run-new/);
+      await view.click(`contract-review-confirm-${messageId}`);
+      assert.deepEqual(updates[2],
+        ['contract_review.confirm', { session_id: 'original', messageId, planId: 'p1', rev: 3, digest: next.digest }]);
+      assert.match(view.container.textContent, /run-new/);
+    } finally { await view.close(); }
+  });
+}
