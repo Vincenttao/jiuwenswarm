@@ -185,7 +185,7 @@ def verify_native_contract_review_gateway() -> None:
     asyncio.run(_probe_native_contract_review_routes(dispatch_web_request))
 
 
-def run_isolated(executable: Path) -> int:
+def run_isolated(executable: Path, *, require_native_contract_review: bool = False) -> int:
     """Set paths before the frozen entrypoint can import or cache user settings."""
     # 仅转绝对路径，不解析软链：源码仓验证时 executable 是 .venv/bin/python
     # 软链，resolve() 会换成基座解释器，丢失 venv site-packages（editable
