@@ -13,6 +13,7 @@ from .contract_review_chat_source import with_native_source_lock
 from .contract_review_commands import (
     ContractReviewCommand,
     ContractReviewCommandStore,
+    NativeSupplementDecision,
     NativeSupplementRequest,
     native_intake_binding,
     native_roster_text,
