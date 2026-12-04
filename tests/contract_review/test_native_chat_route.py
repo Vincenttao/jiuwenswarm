@@ -228,3 +228,62 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         origin["project_id"] = "withdrawn"
                         self.assertEqual(404, (await client.post(path, headers=headers, json=confirmation)).status_code)
                         self.assertEqual(5, len(requests))
+
+    async def test_reopened_session_recovers_plan_references_without_a_message_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ContractReviewCommandStore(root / "contract_review_commands.sqlite")
+            review = store.submit("desktop", "alice", "original", "first", "intake",
+                                  {"content": "核对付款", "files": []}, {"project": "bridge"})
+            lease = store.claim(now=10, lease_seconds=5)
+            plan = {"planId": "p1", "intakeId": "i1", "rev": 1, "digest": "a" * 64, "internal": "private"}
+            self.assertTrue(store.complete(review.message_id, lease.lease_token, plan, now=11))
+            origin = {"user_id": "alice", "project_id": "bridge"}
+            allowed = True
+            checks = []
+
+            def java_project_access(request):
+                self.assertEqual("GET", request.method)
+                self.assertEqual("/v1/projects/bridge/plans/p1/revisions/1", request.url.path)
+                self.assertTrue(request.headers["authorization"].startswith("Bearer "))
+                checks.append(request)
+                return httpx.Response(200 if allowed else 403)
+
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            path = "/api/v1/contract-review/snapshot"
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            async with httpx.AsyncClient(transport=httpx.MockTransport(java_project_access)) as backend:
+                with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                              "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token",
+                                              "REVIEW_API_URL": "http://review.test",
+                                              "REVIEW_WORKBENCH_SIGNING_KEY": "dedicated-test-review-signing-key"}), \
+                        patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                        patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                              side_effect=lambda session_id, **_: origin if session_id == "original" else None), \
+                        patch("jiuwenswarm.server.agent_http_routes._native_review_http_client", return_value=backend):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        no_token = {key: value for key, value in headers.items() if key != "x-jiuwen-gateway-internal"}
+                        self.assertEqual(403, (await client.get(path, headers=no_token)).status_code)
+                        wrong_user = dict(headers, **{"x-user-id": "bob"})
+                        wrong_session = dict(headers, **{"x-session-id": "other"})
+                        self.assertEqual(404, (await client.get(path, headers=wrong_user)).status_code)
+                        self.assertEqual(404, (await client.get(path, headers=wrong_session)).status_code)
+                        self.assertEqual([], checks)
+                        restored = await client.get(path, headers=headers)
+                        self.assertEqual(200, restored.status_code, restored.text)
+                        self.assertEqual("no-store", restored.headers["cache-control"])
+                        snapshot = restored.json()["data"]
+                        self.assertEqual(2, snapshot["highSequence"])
+                        self.assertEqual(["review-coordinator"], [item["entity_id"] for item in snapshot["members"]])
+                        self.assertEqual([{"messageId": review.message_id, "planId": "p1", "intakeId": "i1", "rev": 1}],
+                                         [item["payload"] for item in snapshot["cards"]])
+                        self.assertEqual([], snapshot["tasks"])
+                        self.assertNotIn("private", restored.text)
+                        self.assertNotIn(plan["digest"], restored.text)
+                        allowed = False
+                        denied = await client.get(path, headers=headers)
+                        self.assertEqual(404, denied.status_code)
+                        self.assertNotIn(review.message_id, denied.text)
+                        self.assertEqual(2, len(checks))
