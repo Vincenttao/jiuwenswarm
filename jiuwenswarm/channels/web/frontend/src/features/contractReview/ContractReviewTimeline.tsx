@@ -93,12 +93,11 @@ function readOpinion(value: unknown): ContractReviewActivity['opinion'] {
   const opinion = record(value);
   if (!opinion || !positiveInteger(opinion.revision)) return undefined;
   const { state, revision, reasonCode } = opinion;
-  if (state === 'ACCEPTED') return { state, revision };
-  if (state === 'PENDING_REVIEW') return { state };
+  if (state === 'ACCEPTED' || state === 'PENDING_REVIEW') return { state, revision };
   if (state === 'REJECTED') {
     return typeof reasonCode === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(reasonCode)
-      ? { state, reasonCode }
-      : { state };
+      ? { state, revision, reasonCode }
+      : { state, revision };
   }
   return undefined;
 }
@@ -118,12 +117,13 @@ function readActivity(value: unknown): ContractReviewActivity | undefined {
       if (!nonBlank(operationKey) || seen.has(operationKey) || (action !== 'admit' && action !== 'resume') || !state) {
         continue;
       }
-      seen.add(operationKey);
-      if (state === 'dispatchAccepted' && typeof taskId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(taskId)) {
+      if (state === 'dispatchAccepted') {
+        if (!nonBlank(taskId)) continue;
         operations.push({ operationKey, action, state, taskId });
       } else {
         operations.push({ operationKey, action, state });
       }
+      seen.add(operationKey);
     }
   }
   return { attempt, memberState: readMemberState(activity.memberState), operations, opinion: readOpinion(activity.opinion) };
