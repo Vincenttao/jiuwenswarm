@@ -691,7 +691,8 @@ if ($FrontendOnly) {
     Write-Host "`n[4/6] Running PyInstaller (backend)..." -ForegroundColor Yellow
     # Use an extended local path when collecting deeply nested runtime data.
     $CollectDir = "\\?\$ProjectRoot\dist"
-    uv run pyinstaller scripts\jiuwenswarm.spec --noconfirm --distpath $CollectDir
+    # --no-sync 必需：否则覆盖构建会被锁文件重新同步回旧 Gateway。
+    uv run --no-sync pyinstaller scripts\jiuwenswarm.spec --noconfirm --distpath $CollectDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if (-not (Test-Path (Join-Path $BackendDist $BuildExecutableNameWindows))) {
         throw "PyInstaller output not found: $BackendDist\$BuildExecutableNameWindows"
