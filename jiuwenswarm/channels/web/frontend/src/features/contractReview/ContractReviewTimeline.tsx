@@ -766,7 +766,7 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
         publish();
         startFeed();
       } catch (error) {
-        if (current && !denied && isUnavailable(error)) denySession();
+        if (current && !denied && epoch === authorizationEpoch && isUnavailable(error)) denySession();
       } finally {
         snapshotInFlight = false;
         if (current && !denied) {
