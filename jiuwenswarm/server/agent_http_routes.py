@@ -271,6 +271,14 @@ def build_http_app(app_services: AppServices) -> FastAPI:
         )
         return await _runtime_contract_review_snapshot(request, ctx.request)
 
+    @app.get(f"{API_PREFIX}/contract-review/events")
+    async def contract_review_events(request: Request) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_snapshot(request, ctx.request, event_feed=True)
+
     @app.post(f"{API_PREFIX}/chat/resume")
     async def chat_resume(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_RESUME)
@@ -286,9 +294,12 @@ def build_http_app(app_services: AppServices) -> FastAPI:
     return app
 
 
-async def _runtime_contract_review_snapshot(request: Request, agent_request: AgentRequest) -> JSONResponse:
-    """Read the current source scope and authorize its entire public snapshot."""
+async def _runtime_contract_review_snapshot(
+    request: Request, agent_request: AgentRequest, *, event_feed: bool = False,
+) -> JSONResponse:
+    """Authorize one current view for either the snapshot or its event feed."""
     import os
+    from pathlib import Path
     from stat import S_ISREG
 
     from jiuwenswarm.common import utils
@@ -305,8 +316,17 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         native_roster_text,
     )
     from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation, _parse_report_ref
+    from jiuwenswarm.server.runtime.session.contract_review_feed import (
+        ReviewEventQuery,
+        public_review_event_page,
+        review_view_tag,
+        wait_for_review_head,
+    )
     from jiuwenswarm.server.runtime.session.contract_review_intake_runner import SourceForbidden
-    from jiuwenswarm.server.runtime.session.contract_review_projection import read_review_snapshot_readonly
+    from jiuwenswarm.server.runtime.session.contract_review_projection import (
+        read_review_head_readonly,
+        read_review_snapshot_readonly,
+    )
 
     def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
         return _native_review_response(agent_request, payload, status)
@@ -319,11 +339,12 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
     actor, session_id = agent_request.user_id, agent_request.session_id
     if not session_id:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    try:
+        query = ReviewEventQuery.parse(request.query_params.multi_items()) if event_feed else None
+    except ValueError:
+        return respond({"code": "INVALID_REQUEST"}, 400)
 
-    def read_snapshot(project_id: str) -> tuple[
-        dict[str, Any], dict[str, tuple[ContractReviewCommand, str, int]], dict[str, str],
-    ]:
-        public: dict[str, Any] = {"highSequence": 0, "members": [], "cards": [], "tasks": []}
+    def projection_path() -> Path | None:
         path = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
         sidecars = (path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
         if any(candidate.is_symlink() for candidate in (path.parent, path, *sidecars)):
@@ -331,12 +352,27 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
-            return public, {}, {}
+            return None
         if not S_ISREG(mode):
             raise OSError("Invalid contract review database path")
+        return path
 
+    def read_head(project_id: str) -> int:
+        path = projection_path()
+        if path is None:
+            return 0
+        return read_review_head_readonly(path, host_id=host_id, session_id=session_id, project_id=project_id)
+
+    def read_snapshot(project_id: str) -> tuple[
+        dict[str, Any], dict[str, tuple[ContractReviewCommand, str, int]], dict[str, str], list[int],
+    ]:
+        public: dict[str, Any] = {"highSequence": 0, "members": [], "cards": [], "tasks": []}
+        path = projection_path()
+        if path is None:
+            return public, {}, {}, []
         snapshot = read_review_snapshot_readonly(
             path, host_id=host_id, session_id=session_id, project_id=project_id,
+            event_page=(query.after, query.limit) if query is not None else None,
         )
         high_sequence = snapshot["highSequence"]
         members, cards, tasks = snapshot["members"], snapshot["cards"], snapshot["tasks"]
@@ -453,83 +489,109 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                 public[bucket].append(public_entity(item, kind, entity_id, fields))
                 confirmation_messages.add(message_id)
         # The separate marker read can see an import committed after the snapshot.
-        return public, checks, {message_id: imported[message_id] for message_id in confirmation_messages}
+        return (
+            public, checks, {message_id: imported[message_id] for message_id in confirmation_messages},
+            snapshot.get("eventSequences", []),
+        )
+
+    async def authorize_snapshot(project_id: str, tenant_key: str) -> tuple[dict[str, Any], list[int]] | JSONResponse:
+        public, checks, imported, sequences = await asyncio.to_thread(read_snapshot, project_id)
+        rosters: dict[str, dict[str, tuple[str, str]]] = {}
+        for member in public["members"]:
+            payload = member["payload"]
+            if "messageId" in payload:
+                rosters.setdefault(payload["messageId"], {})[payload["memberId"]] = (
+                    payload["specialty"], payload["expert"],
+                )
+
+        by_message = {}
+        report_proofs = set()
+        supplement_proofs = {}
+        for message_id, (command, plan_id, rev) in checks.items():
+            if message_id not in imported:
+                status = await _verify_native_review_plan(command, plan_id, rev)
+                if status != 200:
+                    if status == 404:
+                        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+                continue
+
+            # The latest scoped GET both checks ACL and supplies live confirmation evidence.
+            binding = native_intake_binding(command)
+            if binding is None:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            result = await _request_native_review_plan(command, plan_id)
+            status = result if isinstance(result, int) else result.status_code
+            if status in (401, 403, 404):
+                return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+            if isinstance(result, int) or status != 200:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            plan = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
+            proof = _parse_confirmation(plan, command, binding)
+            if proof is None or proof.run_id != imported[message_id]:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            roster = rosters.get(message_id, {})
+            if {m["memberId"]: (m["specialty"], m["expert"]) for m in proof.members} != roster:
+                return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+            by_message[message_id] = _public_native_review_activity(plan["confirmation"].get("activity"), roster)
+            report_proofs.update(
+                (message_id, plan_id, proof.plan_rev, proof.run_id, revision, digest)
+                for revision, digest in proof.reports.items()
+            )
+            for supplement in (*proof.supplement_requests, *(proof.supplement_decisions or ())):
+                key = (message_id, supplement.entity_id(proof.run_id))
+                supplement_proofs[key] = supplement.card_payload(message_id, plan_id, proof.plan_rev, proof.run_id)
+
+        visible_cards = []
+        hidden_cards = []
+        for card in public["cards"]:
+            payload = card["payload"]
+            if payload.get("type") == "report" and (
+                payload["messageId"], payload["planId"], payload["planRev"], payload["runId"],
+                payload["revision"], payload["digest"],
+            ) not in report_proofs:
+                hidden_cards.append(card["entity_id"])
+                continue
+            # Keep historical cards on disk; only show an exact, currently actionable match.
+            if payload.get("type") in ("supplement-request", "supplement-decision") and payload != supplement_proofs.get(
+                (payload["messageId"], card["entity_id"]),
+            ):
+                hidden_cards.append(card["entity_id"])
+                continue
+            visible_cards.append(card)
+        public["cards"] = visible_cards
+
+        for task in public["tasks"]:
+            payload = task["payload"]
+            message_id, member_id = payload["messageId"], payload["memberId"]
+            activity = by_message.get(message_id, {}).get(member_id)
+            if activity is not None and rosters[message_id][member_id] == (payload["specialty"], payload["expert"]):
+                payload["activity"] = activity
+        public["viewTag"] = review_view_tag((host_id, actor, session_id, project_id, tenant_key), hidden_cards, public["tasks"])
+        # A session can be archived or rebound while Java checks its plans.
+        await resolve_native_source_context(actor, session_id, expected_project=project_id)
+        return public, sequences
 
     try:
-        with bind_control_tenant(agent_request):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + (query.wait_ms / 1000 if query is not None else 0)
+        with bind_control_tenant(agent_request) as tenant_key:
             project_id = await resolve_native_source_context(actor, session_id)
-            public, checks, imported = await asyncio.to_thread(read_snapshot, project_id)
-            rosters: dict[str, dict[str, tuple[str, str]]] = {}
-            for member in public["members"]:
-                payload = member["payload"]
-                if "messageId" in payload:
-                    rosters.setdefault(payload["messageId"], {})[payload["memberId"]] = (
-                        payload["specialty"], payload["expert"],
-                    )
-
-            by_message = {}
-            report_proofs = set()
-            supplement_proofs = {}
-            for message_id, (command, plan_id, rev) in checks.items():
-                if message_id not in imported:
-                    status = await _verify_native_review_plan(command, plan_id, rev)
-                    if status != 200:
-                        if status == 404:
-                            return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
-                        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-                    continue
-
-                # The latest scoped GET both checks ACL and supplies live confirmation evidence.
-                binding = native_intake_binding(command)
-                if binding is None:
-                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-                result = await _request_native_review_plan(command, plan_id)
-                status = result if isinstance(result, int) else result.status_code
-                if status in (401, 403, 404):
-                    return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
-                if isinstance(result, int) or status != 200:
-                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-                plan = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
-                proof = _parse_confirmation(plan, command, binding)
-                if proof is None or proof.run_id != imported[message_id]:
-                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-                roster = rosters.get(message_id, {})
-                if {m["memberId"]: (m["specialty"], m["expert"]) for m in proof.members} != roster:
-                    return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
-                by_message[message_id] = _public_native_review_activity(plan["confirmation"].get("activity"), roster)
-                report_proofs.update(
-                    (message_id, plan_id, proof.plan_rev, proof.run_id, revision, digest)
-                    for revision, digest in proof.reports.items()
-                )
-                for supplement in (*proof.supplement_requests, *(proof.supplement_decisions or ())):
-                    key = (message_id, supplement.entity_id(proof.run_id))
-                    supplement_proofs[key] = supplement.card_payload(message_id, plan_id, proof.plan_rev, proof.run_id)
-
-            visible_cards = []
-            for card in public["cards"]:
-                payload = card["payload"]
-                if payload.get("type") == "report" and (
-                    payload["messageId"], payload["planId"], payload["planRev"], payload["runId"],
-                    payload["revision"], payload["digest"],
-                ) not in report_proofs:
-                    continue
-                # Keep historical cards on disk; only show an exact, currently actionable match.
-                if payload.get("type") in ("supplement-request", "supplement-decision") and payload != supplement_proofs.get(
-                    (payload["messageId"], card["entity_id"]),
-                ):
-                    continue
-                visible_cards.append(card)
-            public["cards"] = visible_cards
-
-            for task in public["tasks"]:
-                payload = task["payload"]
-                message_id, member_id = payload["messageId"], payload["memberId"]
-                activity = by_message.get(message_id, {}).get(member_id)
-                if activity is not None and rosters[message_id][member_id] == (payload["specialty"], payload["expert"]):
-                    payload["activity"] = activity
-            # A session can be archived or rebound while Java checks its plans.
-            await resolve_native_source_context(actor, session_id, expected_project=project_id)
-        return respond(public)
+            result = await authorize_snapshot(project_id, tenant_key)
+            if isinstance(result, JSONResponse):
+                return result
+            view, sequences = result
+            if query is None:
+                return respond(view)
+            page = public_review_event_page(query, view, sequences)
+            if not page["resetRequired"] and not page["events"] and loop.time() < deadline:
+                await wait_for_review_head(lambda: read_head(project_id), query.after, deadline)
+                await resolve_native_source_context(actor, session_id, expected_project=project_id)
+                result = await authorize_snapshot(project_id, tenant_key)
+                if isinstance(result, JSONResponse):
+                    return result
+                page = public_review_event_page(query, *result)
+            return respond(page)
     except SourceForbidden:
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
     except Exception as exc:
