@@ -354,10 +354,14 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                 ))
 
         checks = {}
+        report_cards = []
         for card in cards:
             refs = card.get("payload")
             if not isinstance(refs, dict):
                 raise ValueError("Invalid contract review card")
+            if refs.get("type") == "report":
+                report_cards.append(card)
+                continue
             message_id, intake_id, plan_id, rev = (refs.get(key) for key in ("messageId", "intakeId", "planId", "rev"))
             if (not all(isinstance(ref, str) and ref.strip() for ref in (message_id, intake_id, plan_id))
                     or type(rev) is not int or rev < 1):
@@ -375,10 +379,34 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
             public["cards"].append(public_entity(card, "card", f"{intake_id}:plan:{rev}", {
                 "messageId": command.message_id, "intakeId": intake_id, "planId": plan_id, "rev": rev,
             }))
+        if cards and not checks:
+            raise ValueError("Contract review snapshot has no plan references")
         imported = ContractReviewCommandStore.read_imported_runs(
             path, host_id=host_id, actor_id=actor, session_id=session_id,
         ) if checks else {}
-        roster_messages = set()
+        confirmation_messages = set()
+        # All plan references are known, even if a report's sequence precedes its plan card.
+        for card in report_cards:
+            refs = card["payload"]
+            message_id, plan_id, run_id, plan_rev = (refs.get(key) for key in ("messageId", "planId", "runId", "planRev"))
+            ref = _parse_report_ref(refs)
+            if (ref is None or not all(native_roster_text(value) for value in (message_id, plan_id, run_id))
+                    or message_id not in checks or checks[message_id][1] != plan_id
+                    or imported.get(message_id) != run_id
+                    or type(plan_rev) is not int or not checks[message_id][2] <= plan_rev <= _NATIVE_REVIEW_MAX_REV):
+                continue
+            revision, digest = ref
+            entity_id = native_report_entity_id(run_id, revision)
+            if card.get("entity_id") != entity_id:
+                continue
+            public["cards"].append(public_entity(card, "card", entity_id, {
+                "type": "report", "messageId": checks[message_id][0].message_id, "planId": plan_id,
+                "planRev": plan_rev, "runId": run_id, "revision": revision, "digest": digest,
+            }))
+            confirmation_messages.add(message_id)
+        if report_cards:
+            public["cards"].sort(key=lambda card: card["sequence"])
+
         for kind, bucket, items in (("member", "members", members), ("task", "tasks", tasks)):
             for item in items:
                 raw = item.get("payload")
@@ -400,9 +428,9 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                         continue
                     fields["state"] = "PENDING_DISPATCH"
                 public[bucket].append(public_entity(item, kind, entity_id, fields))
-                roster_messages.add(message_id)
+                confirmation_messages.add(message_id)
         # The separate marker read can see an import committed after the snapshot.
-        return public, checks, {message_id: imported[message_id] for message_id in roster_messages}
+        return public, checks, {message_id: imported[message_id] for message_id in confirmation_messages}
 
     try:
         with bind_control_tenant(agent_request):
@@ -417,6 +445,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     )
 
             by_message = {}
+            report_proofs = set()
             for message_id, (command, plan_id, rev) in checks.items():
                 if message_id not in imported:
                     status = await _verify_native_review_plan(command, plan_id, rev)
@@ -438,12 +467,27 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
                 plan = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
                 proof = _parse_confirmation(plan, command, binding)
-                if proof is None or proof[0] != imported[message_id]:
+                if proof is None or proof.run_id != imported[message_id]:
                     return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
                 roster = rosters.get(message_id, {})
-                if {m["memberId"]: (m["specialty"], m["expert"]) for m in proof[1]} != roster:
+                if {m["memberId"]: (m["specialty"], m["expert"]) for m in proof.members} != roster:
                     return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
                 by_message[message_id] = _public_native_review_activity(plan["confirmation"].get("activity"), roster)
+                report_proofs.update(
+                    (message_id, plan_id, proof.plan_rev, proof.run_id, revision, digest)
+                    for revision, digest in proof.reports.items()
+                )
+
+            visible_cards = []
+            for card in public["cards"]:
+                payload = card["payload"]
+                if payload.get("type") == "report" and (
+                    payload["messageId"], payload["planId"], payload["planRev"], payload["runId"],
+                    payload["revision"], payload["digest"],
+                ) not in report_proofs:
+                    continue
+                visible_cards.append(card)
+            public["cards"] = visible_cards
 
             for task in public["tasks"]:
                 payload = task["payload"]
