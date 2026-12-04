@@ -1,4 +1,10 @@
 {
+  "contractReviewProgress": {
+    "pending": "Preparing the review plan…",
+    "failed": "Could not prepare the review plan. Check your documents and try again.",
+    "pdfPageNoText": "Could not extract text from the scanned PDF. Upload a searchable PDF and try again.",
+    "pdfPageNoTextAtPage": "Could not extract text from page {{page}} of the scanned PDF. Upload a searchable PDF and try again."
+  },
   "contractReview": {
     "title": "Contract review",
     "open": "View review plan",
