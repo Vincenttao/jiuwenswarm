@@ -34,6 +34,10 @@ Gateway 用已验证的登录身份和请求会话访问 AgentServer。宿主要
 
 宿主在委托回执事务中登记一个会审协调员和每条委托修订的计划引用。回执重放沿用既有记录。升级时，宿主从已保留的委托回执补建计划引用。快照从同一个 SQLite 读事务取得记录和 `highSequence`，发送前再次核对来源会话，并向 Java 校验各计划版本的读取权限。批次、专业成员任务和对外增量订阅待接入。
 
+## 原生聊天计划卡
+
+普通聊天在 WebSocket 传输模式下读取来源会话的快照。用户展开卡片后，界面获取计划详情并展示原始审查重点、修订号、专家分工和已有条款依据。确认使用该修订及其摘要。版本冲突撤下旧确认按钮，当前确认回执显示批次 ID。切换会话或断线时清除当前展示，重连后重新校验权限。桌面会审委托入口、确认后批次的原生成员回传及执行详情待接入。
+
 ## 验证入口
 
 宿主的调用契约见 [`test_native_chat_route.py`](../../../../../../tests/contract_review/test_native_chat_route.py)。跨仓业务设计见 `infrastructure-contract-review/docs/03-architecture/L2-Low-Level-Design/contract-expert-review.md` 的「主会话委托、成员登记与结果回传」。
