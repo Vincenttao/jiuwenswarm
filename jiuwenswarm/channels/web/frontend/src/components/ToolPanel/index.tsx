@@ -629,11 +629,11 @@ export function ToolPanel({
                   }
                 : {
                     key: 'subagents',
-                    label: t('subagent.title'),
+                    label: singleAgentMembersLabel,
                     icon: <img src={teamIcon} width={16} height={16} aria-hidden="true" />,
                   }
             }
-            showMiddleTab={isTeam ? true : subagentCount > 0}
+            showMiddleTab={isTeam || hasSingleAgentMembers}
             showBrowserTab={showBrowserTab}
             additionalTab={appMarketPreview ? {
               key: 'app', label: appMarketPreview.name, closable: true, closeLabel: t('appMarket.hidePane'),
