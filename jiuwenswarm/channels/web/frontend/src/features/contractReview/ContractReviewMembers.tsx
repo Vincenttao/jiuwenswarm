@@ -84,6 +84,48 @@ function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRo
   );
 }
 
+/**
+ * The opinion reader is offered only for the expert's current accepted artifact; pending and
+ * rejected revisions have no fetchable opinion body.
+ */
+function AcceptedOpinion({ expert, sessionId, request }: {
+  expert: ContractReviewRosterExpert;
+  sessionId: string;
+  request: ExecutionRequest;
+}) {
+  const { t } = useTranslation();
+  const detailsId = useId();
+  const [open, setOpen] = useState(false);
+  const { activity } = expert;
+  const opinion = activity?.opinion;
+  const attempt = activity?.attempt;
+  if (!opinion || opinion.state !== 'ACCEPTED' || attempt === undefined) return null;
+
+  return (
+    <div className="space-y-1">
+      <Button size="sm" aria-expanded={open} aria-controls={open ? detailsId : undefined}
+        data-testid="contract-review-open-opinion" onClick={() => setOpen(!open)}>
+        {t(`contractReview.opinion.${open ? 'close' : 'open'}`)}
+      </Button>
+      {open && (
+        <ContractReviewOpinion
+          id={detailsId}
+          request={request}
+          scope={{
+            sessionId,
+            messageId: expert.messageId,
+            runId: expert.runId,
+            memberId: expert.memberId,
+            expert: expert.expert,
+            attempt,
+            revision: opinion.revision,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function batchKey({ runId, messageId, planId }: ContractReviewRosterExpert) {
   return JSON.stringify([runId, messageId, planId]);
 }
