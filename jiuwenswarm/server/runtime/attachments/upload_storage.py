@@ -27,18 +27,27 @@ from agent_gateway.common.attachment_safety import (  # noqa: F401
 UPLOAD_READ_CHUNK_BYTES = 512 * 1024
 
 
-def read_session_upload_chunk(session_id: str, raw_path: str, offset: int, limit: int) -> dict:
-    """Read a bounded chunk from this tenant's direct session-upload children."""
+def read_session_upload_chunk(
+    session_id: str, raw_path: str, offset: int, limit: int, *, native_personal: bool = False,
+) -> dict:
+    """Read a bounded chunk, with an explicit local-only native adapter option."""
     from jiuwenswarm.common.obs_files import MAX_FILE_BYTES
     from jiuwenswarm.common.utils import get_agent_sessions_dir
+    from jiuwenswarm.enterprise import is_enterprise
     from jiuwenswarm.enterprise.tenant.tenant_context import TenantContext
 
-    if not session_id or safe_session_dirname(session_id) != session_id:
+    if not session_id or session_id in {".", ".."} or safe_session_dirname(session_id) != session_id:
         raise ValueError("invalid session_id")
     if offset < 0 or not 0 < limit <= UPLOAD_READ_CHUNK_BYTES:
         raise ValueError("invalid offset or limit")
     root = TenantContext.current_tenant_root()
-    uploads = get_agent_sessions_dir() / session_id / "uploads"
+    sessions = get_agent_sessions_dir()
+    if root is None and native_personal and not is_enterprise():
+        if sessions.name != "sessions":
+            raise PermissionError("invalid personal sessions directory")
+        root = sessions.parent.resolve(strict=True)
+        sessions = root / "sessions"
+    uploads = sessions / session_id / "uploads"
     path = Path(raw_path)
     path_in_uploads = path.is_absolute() and path.parent == uploads
     name_ok = path.name not in {"", ".", ".."}
