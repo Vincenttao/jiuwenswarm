@@ -2,12 +2,20 @@
   "contractReview": {
     "title": "合同会审",
     "open": "查看会审方案",
+    "revision": "第 {{rev}} 版",
     "instruction": "原始指令",
     "specialists": "会审专家",
+    "specialty": {
+      "legal": "法务",
+      "finance": "财务",
+      "structure": "结构",
+      "cost": "造价",
+      "construction-management": "施工管理"
+    },
     "unassigned": "未选定",
     "page": "第 {{page}} 页",
-    "confirm": "确认并启动会审",
-    "accepted": "会审已启动，运行 ID：{{runId}}",
+    "confirm": "确认会审方案",
+    "accepted": "会审批次已确认，运行 ID：{{runId}}",
     "missingSpecialist": "有必需的专家尚未选定，无法确认方案。",
     "invalidPlan": "当前会审方案无法确认。",
     "conflict": "会审方案已变更。请重新打开此会话并查看最新方案。",
