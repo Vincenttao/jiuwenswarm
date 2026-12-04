@@ -439,7 +439,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
       case 'contract_review.graph':
         result = { planId: 'p1', rev: 2, bodyVersion: 'V1', nodes: [
           { id: 'C1', kind: 'contract', label: '合同', bodyVersion: 'V1' },
-          { id: 'legal-1', kind: 'member', label: '法务专家', specialty: 'legal', expert: 'legal', state: 'IN_REVIEW', activeAttempt: 2 },
+          { id: 'legal-1', kind: 'member', label: '法务专家', specialty: 'legal', expert: 'legal', state: 'IN_REVIEW', activeAttempt: 2, reason: '核对支付条件' },
           { id: 'run-1:report', kind: 'report', label: '报告', outstandingMemberIds: ['legal-1'] },
         ], edges: [{ from: 'C1', to: 'legal-1' }, { from: 'legal-1', to: 'run-1:report' }] };
         break;
@@ -454,6 +454,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
       case 'contract_review.step':
         result = redacted ? { seq: 1, kind: 'tool', redacted: true } : {
           seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1'],
+          occurredAt: '2026-12-04T00:00:00Z', safeError: '示例安全摘要',
         };
         break;
       default:
@@ -472,6 +473,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     assert.ok(graph);
     assert.match(graph.textContent, /合同/);
     assert.match(graph.textContent, /报告/);
+    assert.match(graph.textContent, /核对支付条件/);
     assert.deepEqual(calls[0], ['contract_review.graph', { session_id: 'original', messageId, runId: 'run-1' }]);
     await view.click('contract-review-graph-member-legal-1');
     const scope = { session_id: 'original', messageId, runId: 'run-1', memberId: 'legal-1' };
@@ -486,10 +488,12 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     await view.click('contract-review-trace-step-1');
     const detail = () => view.container.querySelector('[data-testid="contract-review-trace-detail"]');
     assert.match(detail().textContent, /C1@V1:1/);
+    assert.match(detail().textContent, /2026/);
+    assert.match(detail().textContent, /示例安全摘要/);
     assert.deepEqual(calls.at(-1), ['contract_review.step', { ...scope, attempt: 1, seq: 1 }]);
     redacted = true;
     await view.click('contract-review-trace-step-1');
-    assert.doesNotMatch(detail().textContent, /C1@V1:1|读取原页/);
+    assert.doesNotMatch(detail().textContent, /C1@V1:1|读取原页|示例安全摘要/);
     assert.match(detail().textContent, /隐藏|权限/);
     await view.render('another', false);
     assert.equal(view.container.querySelector('[data-testid="contract-review-graph"]'), null);
