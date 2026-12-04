@@ -72,21 +72,21 @@ function ExpertDetails({ expert, showBatch = false }: { expert: ContractReviewRo
 
 function CoordinatorDetails({ roster }: { roster: readonly ContractReviewRosterMember[] }) {
   const { t } = useTranslation();
-  const batches = new Map<string, ContractReviewRosterExpert[]>();
+  const batches = new Map<string, { runId: string; experts: ContractReviewRosterExpert[] }>();
   for (const member of roster) {
     if (member.kind !== 'expert') continue;
     const key = JSON.stringify([member.runId, member.messageId, member.planId]);
     const batch = batches.get(key);
-    if (batch) batch.push(member);
-    else batches.set(key, [member]);
+    if (batch) batch.experts.push(member);
+    else batches.set(key, { runId: member.runId, experts: [member] });
   }
 
   return (
     <>
       <p className="text-text-muted">{t('contractReview.roster.coordinator')}</p>
-      {[...batches].map(([key, experts]) => (
+      {[...batches].map(([key, { runId, experts }]) => (
         <div key={key} className="space-y-2 border-t border-border pt-2">
-          <h4 className="font-semibold">{t('contractReview.roster.batchId')}: {experts[0].runId}</h4>
+          <h4 className="font-semibold">{t('contractReview.roster.batchId')}: {runId}</h4>
           {experts.map((expert) => (
             <Fragment key={expert.key}>
               <h5 className="font-medium">
