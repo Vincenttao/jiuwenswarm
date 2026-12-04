@@ -1,0 +1,62 @@
+"""Native contract review uses the real AgentServer runtime chat route."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+from jiuwenswarm.common.schema.agent import AgentResponse
+from jiuwenswarm.server.agent_http_routes import build_http_app
+from jiuwenswarm.server.app_services import AppServices
+from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+
+class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
+    async def test_trusted_chat_route_commits_one_command_and_ordinary_chat_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "contract_review_commands.sqlite"
+            source = {"user_id": "alice", "project_id": "bridge"}
+            ordinary = AsyncMock()
+
+            async def run_model(ctx):
+                await ctx.sink.send_response(AgentResponse(request_id=ctx.request.request_id,
+                                                          channel_id=ctx.request.channel_id,
+                                                          ok=True, payload={"model": "ordinary"}))
+
+            ordinary.side_effect = run_model
+            app = build_http_app(AppServices())
+            headers = {"x-user-id": "alice", "x-session-id": "session-a", "x-channel-id": "web"}
+            trusted = dict(headers, **{"x-jiuwen-gateway-internal": "test-gateway-token"})
+            data = {"query": "核对付款", "contract_review": {"submissionKey": "send-1", "files": [
+                {"fileRef": "pdf-1", "filename": "合同.pdf", "role": "contract"},
+            ]}}
+            endpoint = "/api/v1/chat/completions"
+            with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                          "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token"}), \
+                    patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                    patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata", return_value=source), \
+                    patch("jiuwenswarm.server.http_chat.handle_http_chat", ordinary):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    rejected = await client.post(endpoint, headers=headers, json=data)
+                    self.assertEqual(403, rejected.status_code)
+                    accepted = await client.post(endpoint, headers=trusted, json=data)
+                    self.assertEqual(202, accepted.status_code, accepted.text)
+                    retried = await client.post(endpoint, headers=trusted, json=data)
+                    self.assertEqual(202, retried.status_code, retried.text)
+                    self.assertEqual(accepted.json()["data"]["messageId"], retried.json()["data"]["messageId"])
+                    changed = await client.post(endpoint, headers=trusted, json=dict(data, query="变更委托"))
+                    self.assertEqual(409, changed.status_code)
+                    forged = await client.post(endpoint, headers=dict(trusted, **{"x-user-id": "bob"}), json=data)
+                    self.assertEqual(403, forged.status_code)
+                    ordinary.assert_not_awaited()
+                    normal = await client.post(endpoint, headers=headers, json={"query": "普通对话"})
+                    self.assertEqual({"model": "ordinary"}, normal.json()["data"])
+                    ordinary.assert_awaited_once()
+            store = ContractReviewCommandStore(database)
+            command = store.claim(now=10, lease_seconds=5)
+            self.assertEqual(accepted.json()["data"]["messageId"], command.message_id)
+            self.assertEqual({"project": "bridge"}, command.target)
+            self.assertEqual("核对付款", command.message["content"])
+            self.assertIsNone(store.claim(now=10, lease_seconds=5))
