@@ -12,8 +12,14 @@ const refreshMs = 1500;
 
 type Loader<T> = () => Promise<T | undefined>;
 
-function useExecutionView<T>(load: Loader<T>, onDenied: () => void) {
-  const [state, setState] = useState<{ load: Loader<T>; view?: T; busy: boolean; failed: boolean }>();
+function useExecutionView<T>(load: Loader<T>, onDenied?: () => void) {
+  const [state, setState] = useState<{
+    load: Loader<T>;
+    view?: T;
+    busy: boolean;
+    failed: boolean;
+    denied?: boolean;
+  }>();
   const inFlight = useRef(true);
 
   useLayoutEffect(() => {
@@ -29,7 +35,10 @@ function useExecutionView<T>(load: Loader<T>, onDenied: () => void) {
         view = await load();
       } catch (error) {
         if (error instanceof ExecutionAccessError) {
-          if (current) onDenied();
+          if (!current) return;
+          inFlight.current = false;
+          setState({ load, busy: false, failed: false, denied: true });
+          onDenied?.();
           return;
         }
       }
@@ -51,6 +60,7 @@ function useExecutionView<T>(load: Loader<T>, onDenied: () => void) {
     view: scopedState?.view,
     busy: scopedState?.busy ?? true,
     failed: scopedState?.failed ?? false,
+    denied: scopedState?.denied ?? false,
     inFlight,
   };
 }
