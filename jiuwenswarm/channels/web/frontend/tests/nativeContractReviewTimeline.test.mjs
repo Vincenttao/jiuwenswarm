@@ -287,6 +287,81 @@ test('native supplement selects a reply card, stages one PDF, and sends only its
   } finally { await view.close(); }
 });
 
+test('a pending supplement requires an explicit owner decision in its original chat', async () => {
+  const requestId = 'measurement-1';
+  const cardId = 'supplement-' + 'a'.repeat(64);
+  const decisionId = 'supplement-decision-' + 'b'.repeat(64);
+  const assignment = { messageId, planId: 'p1', runId: 'run-1', memberId: 'finance-1',
+    specialty: 'finance', expert: 'finance-v1' };
+  const member = { kind: 'member', entity_id: '["run-1","finance-1"]', payload: assignment };
+  const task = { ...member, kind: 'task', payload: { ...assignment, state: 'PENDING_DISPATCH' } };
+  const ref = { messageId, planId: 'p1', planRev: 2, runId: 'run-1', memberId: 'finance-1', attempt: 1,
+    requestId, role: 'schedule' };
+  const requestCard = { kind: 'card', entity_id: cardId, sequence: 5, version: 1,
+    payload: { type: 'supplement-request', ...ref } };
+  const decisionCard = { kind: 'card', entity_id: decisionId, sequence: 6, version: 1,
+    payload: { type: 'supplement-decision', ...ref, submissionId: 'submission-1', materialId: 'S1', version: 1 } };
+  const commands = [];
+  let pending = false;
+  let decided = false;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (params.session_id !== 'original') return empty;
+      return { ...snapshot, members: [coordinator, member], tasks: [task], highSequence: 6,
+        cards: [planCard, ...(decided ? [] : [pending ? decisionCard : requestCard])] };
+    }
+    if (method === 'contract_review.upload') {
+      return { fileRef: params.fileRef, offset: params.size, complete: true, filename: `review-${params.fileRef}.pdf` };
+    }
+    if (method === 'chat.send') {
+      assert.equal(params.session_id, 'original');
+      assert.equal(params.contract_review.replyTo, cardId);
+      assert.equal(params.contract_review.usageDecision, 'pending');
+      pending = true;
+      return { messageId: 'e'.repeat(32), status: 'accepted' };
+    }
+    if (method === 'contract_review.status') {
+      return { messageId: 'e'.repeat(32), status: 'supplement_received',
+        supplement: { submissionId: 'submission-1', usageDecision: 'pending' } };
+    }
+    assert.equal(method, 'contract_review.supplement_decide');
+    commands.push(params);
+    assert.deepEqual(params, { session_id: 'original', messageId, cardId: decisionId,
+      usageDecision: 'revision', reason: '负责人核实该附件改变合同正文' });
+    decided = true;
+    return { messageId, cardId: decisionId, submissionId: 'submission-1', usageDecision: 'revision',
+      bodyVersion: 'V2', runFrozen: true };
+  });
+  try {
+    await view.render('original');
+    await view.click(`contract-review-reply-${cardId}`);
+    const input = view.container.querySelector('[data-testid="contract-review-supplement-file"]');
+    Object.defineProperty(input, 'files', { value: [new File(['%PDF-1.7\n修订资料'], '附件.pdf', { type: 'application/pdf' })] });
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
+    await view.click('contract-review-supplement-usage-pending');
+    await view.click('contract-review-send-supplement');
+    await act(async () => new Promise((done) => window.setTimeout(done, 2000)));
+    const usage = view.container.querySelector('[data-testid="contract-review-supplement-decision-card"]');
+    assert.ok(usage);
+    assert.match(usage.textContent, /待负责人确认用途/);
+    assert.match(usage.textContent, /S1.*第 1 版/);
+    assert.equal(commands.length, 0);
+    await view.click('contract-review-decide-revision');
+    const reason = view.container.querySelector('[data-testid="contract-review-supplement-decision-reason"]');
+    const confirm = view.container.querySelector('[data-testid="contract-review-confirm-supplement-decision"]');
+    assert.equal(confirm.disabled, true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reason, '负责人核实该附件改变合同正文');
+      reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await view.click('contract-review-confirm-supplement-decision');
+    assert.equal(commands.length, 1);
+    assert.match(view.container.textContent, /正文已更新至 V2.*原批次已冻结/);
+    await view.render('different');
+    assert.doesNotMatch(view.container.textContent, /待负责人确认用途|正文已更新至 V2/);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
