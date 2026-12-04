@@ -425,8 +425,8 @@ function readReadyPlan(value: unknown, card: PlanRef, minRev: number): CardState
 }
 
 const accessCodes = new Set([
-  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'UNAUTHORIZED', 'AUTH_REQUIRED',
-  'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED',
+  'NOT_FOUND', 'FORBIDDEN', 'PERMISSION_DENIED', 'ACCESS_DENIED', 'UNAUTHORIZED', 'AUTH_REQUIRED',
+  'GONE', 'TOMBSTONED', 'SESSION_TOMBSTONED', 'CONTEXT_CHANGED',
 ]);
 
 function isAccessError(code: unknown): boolean {
