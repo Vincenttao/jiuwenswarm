@@ -22,7 +22,7 @@
     "page": "第 {{page}} 页",
     "confirm": "确认会审方案",
     "accepted": "会审批次已确认，运行 ID：{{runId}}",
-    "missingSpecialist": "有必需的专家尚未选定，无法确认方案。",
+    "missingSpecialist": "会审方案中有专家尚未选定，无法确认。",
     "invalidPlan": "当前会审方案无法确认。",
     "conflict": "会审方案已变更。请重新打开此会话并查看最新方案。",
     "error": "无法完成会审请求，请重试。",
