@@ -340,9 +340,11 @@ test('the native member area opens the correct expert when two batches use the s
     })),
   };
   let ready = false;
+  let denied = false;
   const view = await mount(async (method, params) => {
     assert.equal(method, 'contract_review.snapshot');
     if (params.session_id !== 'original') return empty;
+    if (denied) throw Object.assign(new Error('private denial detail'), { code: 'FORBIDDEN' });
     return ready ? recovered : snapshot;
   }, true);
   try {
@@ -366,7 +368,11 @@ test('the native member area opens the correct expert when two batches use the s
     assert.doesNotMatch(detail.textContent, /run-12/);
     await act(async () => row('review-coordinator').click());
     assert.match(detail.textContent, /Agent-Hub/);
+    denied = true;
+    await waitForNativeReview(() => !view.container.querySelector('[data-testid="contract-review-members"]'), 240);
+    assert.doesNotMatch(view.container.textContent, /private denial detail|member-23/);
     await view.render('other');
+    denied = false;
     assert.equal(view.container.querySelector('[data-testid="contract-review-members"]'), null);
     await view.render('original');
     assert.equal(view.container.querySelector('[data-testid="contract-review-member-detail"]'), null);
