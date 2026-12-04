@@ -1154,6 +1154,26 @@ def _native_review_report_fields(body: dict[str, Any], fields: dict[str, type]) 
     return public
 
 
+def _public_native_review_findings(body: dict[str, Any]) -> dict[str, Any]:
+    """Allowlist the opinion findings and the single material citation each carries."""
+    opinion = body.get("opinion")
+    if not isinstance(opinion, dict):
+        raise ValueError("Invalid native opinion body")
+    findings = []
+    for row in _native_review_execution_rows(opinion, "findings"):
+        finding = _native_review_report_fields(row, {"item": str, "result": str})
+        if "comment" in row:
+            finding.update(_native_review_report_fields(row, {"comment": str}))
+        basis = row.get("basis")
+        if not isinstance(basis, dict):
+            raise ValueError("Invalid native opinion citation")
+        finding["basis"] = _native_review_report_fields(basis, {
+            "materialId": str, "version": str, "page": int, "quote": str,
+        })
+        findings.append(finding)
+    return {"findings": findings}
+
+
 def _public_native_review_report(
     body: dict[str, Any], plan_id: str, plan_rev: int, revision: int, digest: str,
     roster: dict[str, tuple[str, str]],
