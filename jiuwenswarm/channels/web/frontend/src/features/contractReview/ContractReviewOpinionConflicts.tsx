@@ -227,16 +227,17 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
   }
 
   async function submit() {
-    if (busy.current || read.kind !== 'ready' || selected === null) return;
+    if (busy.current || read.kind !== 'ready' || choice === null) return;
     if (write.kind === 'sending' || write.kind === 'resolved') return;
     const text = reason.trim();
     if (!text || text.length > maxReasonLength) return;
-    const digest = selected;
+    const proposal = choice;
     const expectedRevision = read.currentRevision;
     busy.current = true;
-    const token = generation.current + 1;
-    generation.current = token;
-    const isCurrent = () => mounted.current && generation.current === token;
+    // A poll may land mid-flight; only this exact write may render its receipt.
+    const token = committed.current + 1;
+    committed.current = token;
+    const isCurrent = () => mounted.current && committed.current === token;
     setWrite({ kind: 'sending' });
     try {
       const value = await request('contract_review.resolve_opinion', {
@@ -246,27 +247,32 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
         memberId,
         attempt,
         expectedRevision,
-        digest,
-        decision: 'adopt',
+        digest: proposal.digest,
+        decision: proposal.decision,
         reason: text,
       });
       if (!isCurrent()) return;
       if (accessDenied(value) || accessDenied(record(value)?.view)) {
+        // Losing the grant clears the proposal and stops the recheck loop.
+        setHalted(true);
         setRead({ kind: 'denied' });
-        setSelected(null);
+        setChoice(null);
         setReason('');
         setWrite({ kind: 'idle' });
         return;
       }
       if (staleState(value)) {
         // The proposal no longer matches this opinion; the owner must reload before deciding.
+        setHalted(true);
         setRead({ kind: 'stale' });
-        setSelected(null);
+        setChoice(null);
         setReason('');
         setWrite({ kind: 'idle' });
         return;
       }
-      const receipt = readResolutionReceipt(value, { messageId, runId, memberId, attempt }, digest, expectedRevision);
+      const receipt = readResolutionReceipt(
+        value, { messageId, runId, memberId, attempt }, proposal, expectedRevision,
+      );
       if (!receipt) {
         setWrite({ kind: 'failed' });
         return;
@@ -276,24 +282,26 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     } catch (error) {
       if (!isCurrent()) return;
       if (accessDenied(error)) {
+        setHalted(true);
         setRead({ kind: 'denied' });
-        setSelected(null);
+        setChoice(null);
         setReason('');
         setWrite({ kind: 'idle' });
         return;
       }
       if (staleState(error)) {
+        setHalted(true);
         setRead({ kind: 'stale' });
-        setSelected(null);
+        setChoice(null);
         setReason('');
         setWrite({ kind: 'idle' });
         return;
       }
-      // The decision may have been recorded; keep the reason and selection so a resubmit keeps
+      // The decision may have been recorded; keep the reason and choice so a resubmit keeps
       // retransmitting the exact same payload.
       setWrite({ kind: 'failed' });
     } finally {
-      if (mounted.current && generation.current === token) busy.current = false;
+      if (mounted.current && committed.current === token) busy.current = false;
     }
   }
 
