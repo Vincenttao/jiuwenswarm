@@ -17,6 +17,12 @@
       "unavailable": "The report is currently unavailable",
       "requiresReview": "Under review"
     },
+    "opinion": {
+      "open": "View accepted opinion",
+      "close": "Close accepted opinion",
+      "loading": "Loading the accepted opinion…",
+      "unavailable": "This expert opinion is currently unavailable"
+    },
     "instruction": "Original instruction",
     "specialists": "Review specialists",
     "roster": {
