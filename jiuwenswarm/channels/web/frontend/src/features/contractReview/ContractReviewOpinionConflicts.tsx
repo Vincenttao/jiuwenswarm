@@ -191,22 +191,25 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     setWrite({ kind: 'idle' });
   }, [request]);
 
-  async function load() {
+  async function load(initial = true) {
     if (busy.current) return;
     const token = generation.current + 1;
     generation.current = token;
     const isCurrent = () => mounted.current && generation.current === token;
-    setRead({ kind: 'loading' });
-    setSelected(null);
-    setReason('');
-    setWrite({ kind: 'idle' });
+    if (initial) {
+      setRead({ kind: 'loading' });
+      setChoice(null);
+      setReason('');
+      setWrite({ kind: 'idle' });
+    }
     try {
       const value = await request('contract_review.opinion_conflicts', {
         session_id: sessionId, messageId, runId, memberId, attempt,
       });
       if (!isCurrent()) return;
       if (accessDenied(value) || accessDenied(record(value)?.view)) {
-        // A denial drops every rendered opinion; another explicit open is required.
+        // A denial drops both opinions and stops the loop; another explicit open is required.
+        setHalted(true);
         setRead({ kind: 'denied' });
         return;
       }
@@ -214,7 +217,12 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
       setRead(view ? { kind: 'ready', ...view } : { kind: 'unavailable' });
     } catch (error) {
       if (!isCurrent()) return;
-      setRead(accessDenied(error) ? { kind: 'denied' } : { kind: 'unavailable' });
+      if (accessDenied(error)) {
+        setHalted(true);
+        setRead({ kind: 'denied' });
+        return;
+      }
+      setRead({ kind: 'unavailable' });
     }
   }
 
