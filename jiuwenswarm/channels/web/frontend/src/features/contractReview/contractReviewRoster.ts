@@ -5,7 +5,16 @@ export const reviewCoordinatorId = 'review-coordinator';
 export type ReviewDispatchState =
   | 'pendingDispatch' | 'dispatching' | 'pendingVerification' | 'dispatchAccepted' | 'dispatchFailed';
 
-export type ReviewMemberState = Exclude<ReviewDispatchState, 'dispatchAccepted'> | 'delivered' | 'failed';
+export type ReviewMemberState =
+  | Exclude<ReviewDispatchState, 'dispatchAccepted'>
+  | 'delivered'
+  | 'failed'
+  | 'deliveryFailed'
+  | 'inReview'
+  | 'inputRequired'
+  | 'pendingReview'
+  | 'ownerReview'
+  | 'pendingReconciliation';
 
 type ReviewOperation = {
   operationKey: string;
