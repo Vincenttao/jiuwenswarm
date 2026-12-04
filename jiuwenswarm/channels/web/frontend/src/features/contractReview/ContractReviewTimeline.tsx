@@ -737,19 +737,24 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
       window.clearTimeout(snapshotTimer);
       snapshotTimer = undefined;
       snapshotInFlight = true;
+      const epoch = authorizationEpoch;
       try {
         const value = await request('contract_review.snapshot', { session_id: sessionId });
-        if (!current || denied) return;
+        if (!current || denied || epoch !== authorizationEpoch) return;
         if (isUnavailable(value)) {
           denySession();
           return;
         }
+        const incoming = readFeedSnapshot(value);
+        // The applied cursor already covers this response; keep the prior UI and the live feed.
+        if (incoming && rawSnapshot && incoming.viewTag === rawSnapshot.viewTag &&
+            rawSnapshot.highSequence > incoming.highSequence) return;
 
         refetchPending = false;
         const firstSnapshot = snapshot === null;
         // A tagged snapshot seeds the ordered feed; an untagged one keeps the legacy poll.
-        rawSnapshot = readFeedSnapshot(value) ?? null;
-        snapshot = readSnapshot(rawSnapshot ?? value, unavailable);
+        rawSnapshot = incoming ?? null;
+        snapshot = readSnapshot(incoming ?? value, unavailable);
         if (firstSnapshot) {
           updateStorage((ids) => [...ids, ...receipts.keys()]);
           for (const [id, receipt] of receipts) void poll(id, receipt);
