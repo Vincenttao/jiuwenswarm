@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document,
+  HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+  Object.defineProperty(globalThis, key, { value, configurable: true });
+}
+after(() => dom.window.close());
+const { act, createElement } = await import('react');
+const { createRoot } = await import('react-dom/client');
+const { createInstance } = await import('i18next');
+const { I18nextProvider } = await import('react-i18next');
+const i18n = createInstance();
+await i18n.init({ lng: 'zh', resources: { zh: { translation: JSON.parse(readFileSync('src/i18n/locales/zh.json')) } } });
+const outfile = 'node_modules/.cache/native-contract-review/timeline.mjs';
+await build({ entryPoints: ['./src/features/contractReview/ContractReviewTimeline.tsx'], bundle: true,
+  packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile, loader: { '.css': 'empty' } });
+const { ContractReviewTimeline } = await import(new URL(`../${outfile}`, import.meta.url));
+
+const messageId = 'a'.repeat(32);
+const digest = 'b'.repeat(64);
+const planCard = { kind: 'card', entity_id: 'i1:plan:2', version: 1, sequence: 2,
+  payload: { messageId, intakeId: 'i1', planId: 'p1', rev: 2 } };
+const coordinator = { kind: 'member', entity_id: 'review-coordinator', version: 1, sequence: 1,
+  payload: { displayName: 'Agent-Hub · 会审协调员' } };
+const snapshot = { highSequence: 2, cards: [planCard], members: [coordinator], tasks: [] };
+const empty = { highSequence: 0, cards: [], members: [], tasks: [] };
+const plan = { planId: 'p1', rev: 2, digest, instruction: '核对第二期付款', members: [
+  { specialty: 'finance', selectedExpert: 'finance-1', requiredByPolicy: true, reason: '核对已付工程款',
+    evidence: [{ page: 2, quote: '进度款按核定计量支付' }] },
+  { specialty: 'legal', selectedExpert: 'legal-1', requiredByPolicy: true, reason: '支付条件待核对', evidence: [] },
+] };
+
+async function mount(request) {
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  return {
+    container,
+    async render(sessionId, connected = true) {
+      await act(async () => root.render(createElement(I18nextProvider, { i18n },
+        createElement(ContractReviewTimeline, { sessionId, connected, request }))));
+    },
+    async click(id) {
+      const button = container.querySelector(`[data-testid="${id}"]`);
+      assert.ok(button, `expected ${id}`);
+      await act(async () => button.click());
+    },
+    async close() { await act(async () => root.unmount()); container.remove(); },
+  };
+}
+
+test('reopened chat can open the coordinator plan and explicitly confirm the displayed revision', async () => {
+  const calls = [];
+  const view = await mount(async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'contract_review.snapshot') return snapshot;
+    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan };
+    if (method === 'contract_review.confirm') return { messageId, runId: 'run-1', memberIds: ['m1', 'm2'], replay: false };
+    assert.fail(`Unexpected method ${method}`);
+  });
+  try {
+    await view.render('original');
+    assert.deepEqual(calls, [['contract_review.snapshot', { session_id: 'original' }]]);
+    assert.match(view.container.textContent, /Agent-Hub · 会审协调员/);
+    await view.click(`contract-review-open-${messageId}`);
+    assert.match(view.container.textContent, /核对第二期付款/);
+    assert.match(view.container.textContent, /核对已付工程款/);
+    assert.match(view.container.textContent, /进度款按核定计量支付/);
+    assert.equal(calls.length, 2);
+    await view.click(`contract-review-confirm-${messageId}`);
+    assert.deepEqual(calls, [
+      ['contract_review.snapshot', { session_id: 'original' }],
+      ['contract_review.status', { session_id: 'original', messageId }],
+      ['contract_review.confirm', { session_id: 'original', messageId, planId: 'p1', rev: 2, digest }],
+    ]);
+    assert.match(view.container.textContent, /run-1/);
+    assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
+  } finally { await view.close(); }
+});
+
+test('switching chats discards late plan content and reconnecting rechecks access', async () => {
+  let resolvePlan;
+  let revoked = false;
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (revoked) throw Object.assign(new Error('private error text'), { code: 'NOT_FOUND' });
+      return params.session_id === 'original' ? snapshot : empty;
+    }
+    if (method === 'contract_review.status') return new Promise((resolve) => { resolvePlan = resolve; });
+    assert.fail(`Unexpected method ${method}`);
+  });
+  try {
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    await view.render('different');
+    await act(async () => resolvePlan({ messageId, status: 'plan_ready', plan }));
+    assert.equal(view.container.textContent, '');
+    await view.render('original');
+    assert.match(view.container.textContent, /Agent-Hub/);
+    await view.render('original', false);
+    assert.equal(view.container.textContent, '');
+    revoked = true;
+    await view.render('original');
+    assert.equal(view.container.textContent, '');
+  } finally { await view.close(); }
+});
+
+test('the timeline is mounted inside the ordinary native chat panel', () => {
+  const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
+  assert.match(chatPanel, /<ContractReviewTimeline\b/);
+});
