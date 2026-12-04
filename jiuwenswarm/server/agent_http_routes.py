@@ -738,6 +738,23 @@ def _native_review_http_client():
 async def _request_native_review_plan(
     command: Any, plan_id: str, rev: int | None = None, *, digest: str | None = None, edit: bytes | None = None,
 ):
+    from urllib.parse import quote
+
+    if plan_id in (".", ".."):
+        return 404
+    path = f"/plans/{quote(plan_id, safe='')}"
+    confirmation = None
+    if digest is not None:
+        path += "/confirm"
+        confirmation = {"rev": rev, "digest": digest}
+    elif rev is not None:
+        path += f"/revisions/{quote(str(rev), safe='')}"
+    return await _request_native_review_api(command, path, confirmation=confirmation, edit=edit)
+
+
+async def _request_native_review_api(
+    command: Any, path: str, *, confirmation: dict[str, Any] | None = None, edit: bytes | None = None,
+):
     import os
     from contextlib import nullcontext
     from urllib.parse import quote
@@ -751,7 +768,7 @@ async def _request_native_review_plan(
     if not base_url or not signing_key:
         return 503
     project = command.target["project"]
-    if project in (".", "..") or plan_id in (".", ".."):
+    if project in (".", ".."):
         return 404
     token = await authorize_native_intake(command, signing_key)
     try:
@@ -759,12 +776,8 @@ async def _request_native_review_plan(
         if (base.scheme not in ("http", "https") or not base.host
                 or base.userinfo or base.query or base.fragment):
             return 503
-        path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}"
-        if digest is not None:
-            path += "/confirm"
-        elif rev is not None:
-            path += f"/revisions/{quote(str(rev), safe='')}"
-        url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + path.encode("ascii"))
+        scoped_path = f"/v1/projects/{quote(project, safe='')}{path}"
+        url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + scoped_path.encode("ascii"))
         headers = {"Authorization": f"Bearer {token}"}
         client_scope = _native_review_http_client()
         if isinstance(client_scope, httpx.AsyncClient):
@@ -773,13 +786,230 @@ async def _request_native_review_plan(
             if edit is not None:
                 headers["Content-Type"] = "application/json"
                 return await client.patch(url, content=edit, headers=headers, auth=None, follow_redirects=False)
-            if digest is None:
+            if confirmation is None:
                 return await client.get(url, headers=headers, auth=None, follow_redirects=False)
-            return await client.post(
-                url, json={"rev": rev, "digest": digest}, headers=headers, auth=None, follow_redirects=False,
-            )
+            return await client.post(url, json=confirmation, headers=headers, auth=None, follow_redirects=False)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
+
+
+_NATIVE_REVIEW_EXECUTION_PARAMS = {
+    "graph": {"runId"},
+    "attempts": {"runId", "memberId"},
+    "steps": {"runId", "memberId", "attempt"},
+    "step": {"runId", "memberId", "attempt", "seq"},
+}
+_NATIVE_REVIEW_MAX_CURSOR = (1 << 53) - 1
+_NATIVE_REVIEW_GRAPH_NODE_FIELDS = {
+    "id": str, "kind": str, "label": str, "bodyVersion": str, "specialty": str, "expert": str,
+    "activeAttempt": int, "state": str, "status": str, "updatedAt": str, "reason": str,
+    "outstandingMemberIds": list,
+}
+_NATIVE_REVIEW_TRACE_SYNC_FIELDS = {
+    "sourceHighSeq": int, "finalSeq": int, "contiguousSeq": int, "syncState": str, "lastSyncedAt": str,
+}
+_NATIVE_REVIEW_TRACE_EVENT_FIELDS = {
+    "seq": int, "stepId": str, "parentStepId": str, "kind": str, "phase": str, "toolName": str,
+    "occurredAt": str, "safeError": str, "inputRefs": list, "outputRefs": list,
+}
+
+
+def _native_review_execution_scope(request: Request, kind: str) -> tuple[str, str | None, int | None, str]:
+    import re
+
+    pairs = request.query_params.multi_items()
+    params = dict(pairs)
+    required = _NATIVE_REVIEW_EXECUTION_PARAMS[kind]
+    allowed = required | {"after"} if kind == "steps" else required
+    if len(pairs) != len(params) or not required <= params.keys() <= allowed:
+        raise ValueError("Invalid execution query fields")
+
+    def number(key: str, minimum: int, maximum: int) -> int:
+        raw = params[key]
+        if len(raw) > len(str(maximum)) or not re.fullmatch(r"0|[1-9][0-9]*", raw):
+            raise ValueError("Invalid execution query integer")
+        value = int(raw)
+        if not minimum <= value <= maximum:
+            raise ValueError("Execution query integer out of range")
+        return value
+
+    run_id = params["runId"]
+    member_id = params.get("memberId")
+    for value in (run_id, member_id):
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+            raise ValueError("Invalid execution identifier")
+    path = f"/runs/{run_id}"
+    if member_id is None:
+        return run_id, None, None, path + "/graph"
+    path += f"/members/{member_id}/attempts"
+    if kind == "attempts":
+        return run_id, member_id, None, path
+    attempt = number("attempt", 1, 2_147_483_647)
+    path += f"/{attempt}/steps"
+    if kind == "steps":
+        after = number("after", 0, _NATIVE_REVIEW_MAX_CURSOR) if "after" in params else 0
+        return run_id, member_id, None, f"{path}?after={after}"
+    seq = number("seq", 1, _NATIVE_REVIEW_MAX_CURSOR)
+    return run_id, member_id, seq, f"{path}/{seq}"
+
+
+def _native_review_execution_body(result: Any) -> dict[str, Any] | int:
+    status = result if isinstance(result, int) else result.status_code
+    if status in (401, 403, 404):
+        return 404
+    if status == 400:
+        return 400
+    if isinstance(result, int) or status != 200:
+        return 503
+    body = json.loads(result.content, object_pairs_hook=_confirmation_json_object)
+    if not isinstance(body, dict):
+        raise ValueError("Invalid execution response")
+    return body
+
+
+def _native_review_execution_fields(body: dict[str, Any], fields: dict[str, type]) -> dict[str, Any]:
+    public = {}
+    for key, expected in fields.items():
+        if key not in body:
+            continue
+        value = body[key]
+        if value is not None and (type(value) is not expected
+                                  or (expected is list and any(not isinstance(ref, str) for ref in value))):
+            raise ValueError("Invalid execution response field")
+        public[key] = value
+    return public
+
+
+def _native_review_execution_rows(body: dict[str, Any], field: str) -> list[dict[str, Any]]:
+    rows = body.get(field)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Invalid execution response rows")
+    return rows
+
+
+def _public_native_review_graph(
+    graph: dict[str, Any], plan_id: str, rev: int, roster: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_roster_text
+
+    if graph.get("planId") != plan_id or type(graph.get("rev")) is not int or graph["rev"] != rev:
+        raise ValueError("Execution graph does not match the confirmed plan")
+
+    nodes = []
+    node_ids = set()
+    members = {}
+    for row in _native_review_execution_rows(graph, "nodes"):
+        node = _native_review_execution_fields(row, _NATIVE_REVIEW_GRAPH_NODE_FIELDS)
+        node_id, kind = node.get("id"), node.get("kind")
+        if not native_roster_text(node_id) or not native_roster_text(kind) or node_id in node_ids:
+            raise ValueError("Invalid execution graph node")
+        if kind == "member":
+            members[node_id] = (node.get("specialty"), node.get("expert"))
+        if any(member_id not in roster for member_id in (node.get("outstandingMemberIds") or [])):
+            raise ValueError("Invalid outstanding member in execution graph")
+        nodes.append(node)
+        node_ids.add(node_id)
+    if members != roster:
+        raise ValueError("Execution graph does not match the confirmed roster")
+
+    edges = []
+    for row in _native_review_execution_rows(graph, "edges"):
+        edge = _native_review_execution_fields(row, {"from": str, "to": str})
+        if any(edge.get(key) not in node_ids for key in ("from", "to")):
+            raise ValueError("Invalid execution graph edge")
+        edges.append(edge)
+    public = _native_review_execution_fields(graph, {"planId": str, "rev": int, "bodyVersion": str})
+    return {**public, "nodes": nodes, "edges": edges}
+
+
+def _public_native_review_step(body: dict[str, Any], requested_seq: int | None = None) -> dict[str, Any]:
+    seq, kind = body.get("seq"), body.get("kind")
+    if (type(seq) is not int or not 1 <= seq <= _NATIVE_REVIEW_MAX_CURSOR
+            or (requested_seq is not None and seq != requested_seq) or not isinstance(kind, str) or not kind.strip()):
+        raise ValueError("Invalid execution step identity")
+    redacted = body.get("redacted", False)
+    if type(redacted) is not bool:
+        raise ValueError("Invalid execution step redaction")
+    if redacted:
+        return {"seq": seq, "kind": kind, "redacted": True}
+    return _native_review_execution_fields(body, _NATIVE_REVIEW_TRACE_EVENT_FIELDS)
+
+
+def _public_native_review_trace(kind: str, body: dict[str, Any], seq: int | None) -> dict[str, Any]:
+    if kind == "step":
+        return _public_native_review_step(body, seq)
+    if kind == "attempts":
+        public = _native_review_execution_fields(body, {"activeAttempt": int})
+        public["attempts"] = [
+            _native_review_execution_fields(row, {"attempt": int, **_NATIVE_REVIEW_TRACE_SYNC_FIELDS})
+            for row in _native_review_execution_rows(body, "attempts")
+        ]
+        return public
+    public = _native_review_execution_fields(body, {
+        **_NATIVE_REVIEW_TRACE_SYNC_FIELDS, "nextCursor": int, "hasMore": bool,
+    })
+    public["events"] = [_public_native_review_step(row) for row in _native_review_execution_rows(body, "events")]
+    return public
+
+
+async def _runtime_contract_review_execution(
+    request: Request, agent_request: AgentRequest, message_id: str, kind: str,
+) -> JSONResponse:
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import native_intake_binding
+    from jiuwenswarm.server.runtime.session.contract_review_confirmation import _parse_confirmation
+
+    errors = {
+        400: {"code": "INVALID_REQUEST"}, 404: _NATIVE_REVIEW_NOT_FOUND, 503: _NATIVE_REVIEW_UNAVAILABLE,
+    }
+
+    def fail(status: int) -> JSONResponse:
+        return _native_review_response(agent_request, errors[status], status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return _native_review_response(agent_request, _NATIVE_REVIEW_FORBIDDEN, 403)
+    if kind not in _NATIVE_REVIEW_EXECUTION_PARAMS:
+        return fail(404)
+    try:
+        run_id, member_id, seq, path = _native_review_execution_scope(request, kind)
+    except ValueError:
+        return fail(400)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    binding = native_intake_binding(command)
+    if binding is None:
+        return fail(404)
+    _, _, plan_id, _ = binding
+
+    try:
+        with bind_control_tenant(agent_request):
+            # A current signed GET checks project access and supplies the durable source proof.
+            plan = _native_review_execution_body(await _request_native_review_plan(command, plan_id))
+            if isinstance(plan, int):
+                return fail(plan)
+            proof = _parse_confirmation(plan, command, binding)
+            if proof is None or proof[0] != run_id:
+                return fail(404)
+            roster = {row["memberId"]: (row["specialty"], row["expert"]) for row in proof[1]}
+            if member_id is not None and member_id not in roster:
+                return fail(404)
+
+            result = _native_review_execution_body(await _request_native_review_api(command, path))
+            if isinstance(result, int):
+                return fail(result)
+            if kind == "graph":
+                view = _public_native_review_graph(result, plan_id, plan["rev"], roster)
+            else:
+                view = _public_native_review_trace(kind, result, seq)
+            await recheck_native_source(command)
+        return _native_review_response(agent_request, {"messageId": command.message_id, "runId": run_id, "view": view})
+    except PermissionError:
+        return fail(404)
+    except (OSError, ValueError, RecursionError):
+        return fail(503)
 
 
 # PlanPatchEndpoint accepts at most 64 KiB and a positive Java int revision.
