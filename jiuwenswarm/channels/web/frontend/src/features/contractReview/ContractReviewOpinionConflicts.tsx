@@ -118,8 +118,8 @@ function readConflicts(value: unknown, scope: ResolutionScope): ConflictsView | 
 }
 
 /**
- * A resolution receipt must echo the exact scope, digest, decision and revision the client sent,
- * and may only advance the opinion to a later revision.
+ * A resolution receipt must echo the exact scope, digest, decision and revision the client sent.
+ * Adopting advances the opinion and restoring keeps it, so the revision may never move backwards.
  */
 function readResolutionReceipt(value: unknown, scope: ResolutionScope, choice: ConflictChoice,
                                expectedRevision: number) {
