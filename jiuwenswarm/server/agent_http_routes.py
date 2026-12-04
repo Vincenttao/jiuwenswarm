@@ -432,11 +432,16 @@ async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
     if project in (".", "..") or plan_id in (".", ".."):
         return 404
     token = await authorize_native_intake(command, signing_key)
-    path = f"/v1/projects/{quote(project, safe='')}/plans/{quote(plan_id, safe='')}/revisions/{rev}"
+    project_segment, plan_segment, revision_segment = (
+        quote(segment, safe="") for segment in (project, plan_id, str(rev))
+    )
+    path = f"/v1/projects/{project_segment}/plans/{plan_segment}/revisions/{revision_segment}"
     try:
-        url = httpx.URL(base_url).join(path)
-        if url.scheme not in ("http", "https") or not url.host:
+        base = httpx.URL(base_url)
+        if (base.scheme not in ("http", "https") or not base.host
+                or base.userinfo or base.query or base.fragment):
             return 503
+        url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + path.encode("ascii"))
         client_scope = _native_review_http_client()
         if isinstance(client_scope, httpx.AsyncClient):
             client_scope = nullcontext(client_scope)
@@ -446,9 +451,9 @@ async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
             )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return 503
-    if result.status_code in (401, 403, 404):
+    if result.status_code in (403, 404):
         return 404
-    return 200 if result.is_success else 503
+    return 200 if result.status_code == 200 else 503
 
 
 async def _runtime_contract_review_receipt(
