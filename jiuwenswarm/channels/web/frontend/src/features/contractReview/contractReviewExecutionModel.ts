@@ -76,6 +76,7 @@ export type GraphNode = {
   label?: string;
   bodyVersion?: string;
   state?: string;
+  reason?: string;
   activeAttempt?: number;
   outstandingMemberIds?: string[];
 };
@@ -98,6 +99,7 @@ export function readGraph(view: Record<string, unknown> | undefined, planId: str
       label: text(node.label),
       bodyVersion: text(node.bodyVersion) ?? (kind === 'contract' ? bodyVersion : undefined),
       state: text(node.state) ?? text(node.status),
+      reason: kind === 'member' ? text(node.reason) : undefined,
       activeAttempt: positive(node.activeAttempt),
       outstandingMemberIds: Array.isArray(node.outstandingMemberIds) ? textList(node.outstandingMemberIds) : undefined,
     });
@@ -114,11 +116,11 @@ export function readGraph(view: Record<string, unknown> | undefined, planId: str
 
 export function readAttempts(view: Record<string, unknown> | undefined) {
   if (!view || view.redacted === true || !Array.isArray(view.attempts)) return undefined;
-  const attempts = new Map<number, { attempt: number; syncState?: string }>();
+  const attempts = new Map<number, { attempt: number; syncState?: string; startedAt?: string }>();
   for (const item of view.attempts) {
     const details = record(item);
     const attempt = positive(details?.attempt);
-    if (attempt) attempts.set(attempt, { attempt, syncState: text(details?.syncState) });
+    if (attempt) attempts.set(attempt, { attempt, syncState: text(details?.syncState), startedAt: text(details?.startedAt) });
   }
   const activeAttempt = positive(view.activeAttempt);
   return { activeAttempt, attempts: [...attempts.values()].sort((a, b) => a.attempt - b.attempt) };
@@ -163,6 +165,8 @@ export function readStep(view: Record<string, unknown> | undefined, seq: number)
   if (!event || event.seq !== seq) return undefined;
   return {
     ...event,
+    occurredAt: event.redacted ? undefined : text(view?.occurredAt),
+    safeError: event.redacted ? undefined : text(view?.safeError),
     inputRefs: event.redacted ? [] : textList(view?.inputRefs),
     outputRefs: event.redacted ? [] : textList(view?.outputRefs),
   };
