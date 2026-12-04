@@ -652,23 +652,14 @@ function SessionReviewTimeline({ sessionId, request }: { sessionId: string; requ
           onRemove={() => remove(card.messageId)}
         />
       ))}
-      {snapshot.reports.map(({ id, revision }) => (
-        <article
-          key={id}
-          className="space-y-1 break-words rounded-lg border border-border bg-card px-3 py-2 text-sm text-card-foreground"
-          data-testid="contract-review-report-card"
-          data-variant={id}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <h3 className="font-semibold" data-testid="contract-review-report-status">
-              {t('contractReview.reportPublished')}
-            </h3>
-            <p className="text-text-muted" data-testid="contract-review-report-revision">
-              {t('contractReview.revision', { rev: revision })}
-            </p>
-          </div>
-          {snapshot.coordinator && <p className="text-text-muted">{snapshot.coordinator}</p>}
-        </article>
+      {snapshot.reports.map((card) => (
+        <ContractReviewReport
+          key={JSON.stringify([card.id, card.messageId, card.planId, card.planRev, card.digest])}
+          card={card}
+          coordinator={snapshot.coordinator}
+          sessionId={sessionId}
+          request={request}
+        />
       ))}
     </section>
   );
