@@ -664,7 +664,10 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
                 disabled={Boolean(pending)}
                 value={edit.expert}
                 data-testid="contract-review-edit-expert"
-                onChange={(event) => setEdit({ ...edit, expert: event.currentTarget.value })}
+                onChange={(event) => {
+                  const expert = event.currentTarget.value;
+                  setEdit((current) => current && { ...current, expert });
+                }}
               >
                 <option value="" disabled>{t('contractReview.edit.selectExpert')}</option>
                 {editCandidates.map((id) => <option key={id} value={id}>{id}</option>)}
@@ -680,7 +683,7 @@ function ReviewCard({ card, sessionId, request, onRemove }: {
               maxLength={maxEditReasonLength}
               disabled={Boolean(pending)}
               data-testid="contract-review-edit-reason"
-              onChange={(value) => setEdit({ ...edit, reason: value })}
+              onChange={(reason) => setEdit((current) => current && { ...current, reason })}
             />
           </label>
           <div className="flex flex-wrap gap-2">
