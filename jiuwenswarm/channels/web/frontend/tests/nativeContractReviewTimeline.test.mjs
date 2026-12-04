@@ -113,3 +113,20 @@ test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
 });
+
+test('an authoritative revision conflict removes the stale confirm action and redacts details', async () => {
+  const view = await mount(async (method) => {
+    if (method === 'contract_review.snapshot') return snapshot;
+    if (method === 'contract_review.status') return { messageId, status: 'plan_ready', plan };
+    if (method === 'contract_review.confirm') throw Object.assign(new Error('private detail'), { code: 'REVISION_CONFLICT' });
+    assert.fail(`Unexpected method ${method}`);
+  });
+  try {
+    await view.render('original');
+    await view.click(`contract-review-open-${messageId}`);
+    await view.click(`contract-review-confirm-${messageId}`);
+    assert.match(view.container.textContent, /方案已变更/);
+    assert.doesNotMatch(view.container.textContent, /private detail/);
+    assert.equal(view.container.querySelector(`[data-testid="contract-review-confirm-${messageId}"]`), null);
+  } finally { await view.close(); }
+});
