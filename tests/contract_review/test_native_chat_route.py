@@ -574,6 +574,8 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                                                                        "page": 1, "quote": "支付依据"}}]}}],
             }
             report_failure = None
+            opinion_failure = None
+            opinion = report["opinions"][0]
             graph = {
                 "planId": "p1", "rev": 2, "bodyVersion": "V1",
                 "nodes": [{"id": "C1", "kind": "contract", "label": "合同", "bodyVersion": "V1"},
@@ -604,6 +606,14 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 tail = path.removeprefix("/v1/projects/bridge/runs/run-1/")
                 if tail == "graph":
                     return httpx.Response(200, json=dict(graph, secret="private raw field"))
+                if tail == "members/legal-1/attempts/1/opinions/1/native":
+                    self.assertEqual({"hostInstance": "desktop", "sessionId": "original",
+                                      "messageId": command.message_id}, dict(request.url.params))
+                    if opinion_failure == "revoked":
+                        return httpx.Response(404, json={"detail": "private revocation detail"})
+                    if opinion_failure == "wrong-expert":
+                        return httpx.Response(200, json=dict(opinion, expert="forged-expert"))
+                    return httpx.Response(200, json=dict(opinion, private="private raw field"))
                 if tail == "reports/1/native":
                     self.assertEqual({"hostInstance": "desktop", "sessionId": "original",
                                       "messageId": command.message_id}, dict(request.url.params))
@@ -669,6 +679,25 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                         report_route = route + "/report"
                         self.assertEqual(404, (await client.get(report_route, params=report_query, headers=headers)).status_code)
                         self.assertFalse(any(path.endswith("/native") for path in calls))
+                        opinion_route = route + "/opinion"
+                        query = {"runId": "run-1", "memberId": "legal-1", "attempt": 1, "revision": 1}
+                        before_opinion_reads = len(calls)
+                        self.assertEqual(404, (await client.get(opinion_route, params=query,
+                            headers={**headers, "x-session-id": "copied"})).status_code)
+                        self.assertEqual(400, (await client.get(opinion_route, params=dict(query, attempt=2147483648),
+                            headers=headers)).status_code)
+                        self.assertEqual(before_opinion_reads, len(calls))
+                        self.assertEqual(404, (await client.get(opinion_route, params=dict(query, memberId="another"),
+                            headers=headers)).status_code)
+                        opened_opinion = await client.get(opinion_route, params=query, headers=headers)
+                        self.assertEqual(200, opened_opinion.status_code, opened_opinion.text)
+                        self.assertEqual("no-store", opened_opinion.headers["cache-control"])
+                        self.assertEqual({"messageId": command.message_id, "runId": "run-1", "view": opinion},
+                                         opened_opinion.json()["data"])
+                        for opinion_failure, expected in (("revoked", 404), ("wrong-expert", 503)):
+                            denied_opinion = await client.get(opinion_route, params=query, headers=headers)
+                            self.assertEqual(expected, denied_opinion.status_code)
+                            self.assertNotIn("private revocation detail", denied_opinion.text)
                         imported = store.read_scoped(root / "contract_review_commands.sqlite", host_id="desktop",
                                                      actor_id="alice", session_id="original", message_id=command.message_id)
                         self.assertTrue(store.import_native_confirmation(imported, "run-1", roster, plan_rev=2,
