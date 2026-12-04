@@ -371,6 +371,74 @@ for (const choice of [
   });
 }
 
+test('the native timeline resumes its ordered event subscription and clears a revoked session', async () => {
+  const tag = 'a'.repeat(64);
+  const otherTag = 'b'.repeat(64);
+  const newer = { ...planCard, version: 3, sequence: 4,
+    payload: { ...planCard.payload, rev: 3 } };
+  const sameCard = { ...newer, version: 2, sequence: 5,
+    payload: { ...planCard.payload, rev: 1 } };
+  let readySnapshot = { ...snapshot, viewTag: tag };
+  let originals = 0;
+  const pending = [];
+  const view = await mount(async (method, params) => {
+    if (method === 'contract_review.snapshot') {
+      if (params.session_id !== 'original') return empty;
+      originals += 1;
+      return readySnapshot;
+    }
+    assert.equal(method, 'contract_review.events');
+    assert.equal(params.session_id, 'original');
+    assert.equal(params.limit, 64);
+    assert.equal(params.waitMs, 1500);
+    return new Promise((resolve, reject) => pending.push({ params, resolve, reject }));
+  });
+  async function nextRequest(index, after, expectedTag = tag) {
+    for (let tries = 0; tries < 40 && !pending[index]; tries += 1) {
+      await act(async () => new Promise((done) => window.setTimeout(done, 60)));
+    }
+    assert.ok(pending[index], `expected subscription request ${index} after ${after}`);
+    assert.equal(pending[index].params.after, after);
+    assert.equal(pending[index].params.viewTag, expectedTag);
+    return pending[index];
+  }
+  const reply = (after, nextSequence, highSequence, events, options = {}) => ({
+    after, nextSequence, highSequence, viewTag: tag, resetRequired: false, events, ...options,
+  });
+  try {
+    await view.render('original');
+    assert.match(view.container.textContent, /第 2 版/);
+    const first = await nextRequest(0, 2);
+    await act(async () => first.resolve(reply(2, 3, 4, [{ sequence: 3 }])));
+    const second = await nextRequest(1, 3);
+    await act(async () => second.resolve(reply(3, 4, 4, [{ sequence: 4, entity: newer }])));
+    assert.match(view.container.textContent, /第 3 版/);
+    assert.equal(view.container.querySelectorAll(`[data-testid="contract-review-open-${messageId}"]`).length, 1);
+
+    const gap = await nextRequest(2, 4);
+    await act(async () => gap.resolve(reply(4, 6, 6, [{ sequence: 6 }])));
+    const repair = await nextRequest(3, 4);
+    await act(async () => repair.resolve(reply(4, 5, 6, [{ sequence: 5, entity: sameCard }])));
+    assert.match(view.container.textContent, /第 3 版/);
+    assert.doesNotMatch(view.container.textContent, /第 1 版/);
+
+    const lost = await nextRequest(4, 5);
+    await view.render('original', false);
+    assert.equal(view.container.textContent, '');
+    readySnapshot = { ...snapshot, viewTag: otherTag, highSequence: 6, cards: [newer] };
+    await act(async () => lost.resolve(reply(5, 6, 6, [{ sequence: 6, entity: { ...sameCard, sequence: 6 } }])));
+    assert.equal(view.container.textContent, '');
+    await view.render('original', true);
+    const refreshed = await nextRequest(5, 6, otherTag);
+    readySnapshot = { ...readySnapshot, viewTag: tag, highSequence: 7 };
+    await act(async () => refreshed.resolve(reply(6, 6, 7, [], { resetRequired: true })));
+    const revoked = await nextRequest(6, 7);
+    await act(async () => revoked.reject(Object.assign(new Error('private'), { code: 'NOT_FOUND' })));
+    assert.equal(view.container.textContent, '');
+    assert.equal(originals, 3);
+  } finally { await view.close(); }
+});
+
 test('the timeline is mounted inside the ordinary native chat panel', () => {
   const chatPanel = readFileSync('src/components/ChatPanel/index.tsx', 'utf8');
   assert.match(chatPanel, /<ContractReviewTimeline\b/);
