@@ -246,7 +246,7 @@ class NativeSupplementRunner:
                 raise ValueError("Unexpected native supplement receipt status")
             # The source could have been revoked while the signed reads were in flight.
             await self._authorize(command)
-            return _receipt(recorded, supplement.usage)
+            return _receipt(recorded, supplement.usage, from_lookup=True)
         if request not in proof.supplement_requests:
             raise _StaleSupplement
 
