@@ -501,7 +501,7 @@ async def _runtime_contract_review_snapshot(request: Request, agent_request: Age
                     (message_id, plan_id, proof.plan_rev, proof.run_id, revision, digest)
                     for revision, digest in proof.reports.items()
                 )
-                for supplement in proof.supplement_requests:
+                for supplement in (*proof.supplement_requests, *(proof.supplement_decisions or ())):
                     key = (message_id, supplement.entity_id(proof.run_id))
                     supplement_proofs[key] = supplement.card_payload(message_id, plan_id, proof.plan_rev, proof.run_id)
 
