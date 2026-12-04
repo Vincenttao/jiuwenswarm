@@ -429,8 +429,10 @@ function EvidencePreview({ id, scope, selection: { ref, target }, request, onClo
   const { t } = useTranslation();
   const titleId = useId();
   const evidenceScope = useMemo<EvidenceScope>(() => ({ ...scope, ref }), [scope, ref]);
-  const load = useCallback(async () => readEvidencePage(await requestExecutionView(request, 'evidence', evidenceScope), target),
-    [request, evidenceScope, target]);
+  const load = useCallback(async () => {
+    const view = await requestExecutionView(request, 'evidence', evidenceScope);
+    return readEvidencePage(view, target);
+  }, [request, evidenceScope, target]);
   const { view, failed } = useExecutionView(load, onClose);
 
   return (
