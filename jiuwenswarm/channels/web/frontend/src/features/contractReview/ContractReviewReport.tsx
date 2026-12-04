@@ -225,19 +225,7 @@ function ReportDetails({ id, card: { messageId, runId, planId, planRev, revision
               <li key={key} className="space-y-1 rounded-md border border-border p-2"
                 data-testid="contract-review-report-opinion" data-variant={member}>
                 <h4 className="font-medium">{expert} · {member}</h4>
-                <ul className="space-y-2">
-                  {findings.map(({ item, result, comment, basis }, index) => (
-                    <li key={index}>
-                      <p className="whitespace-pre-wrap font-medium">{item}</p>
-                      <p className="whitespace-pre-wrap">{result}</p>
-                      {comment && <p className="whitespace-pre-wrap text-text-muted">{comment}</p>}
-                      <blockquote className="mt-1 border-l-2 border-border pl-2 text-text-muted">
-                        <p>{basis.materialId} · {basis.version} · {t('contractReview.page', { page: basis.page })}</p>
-                        <p className="whitespace-pre-wrap">{basis.quote}</p>
-                      </blockquote>
-                    </li>
-                  ))}
-                </ul>
+                <ReviewFindings findings={findings} />
               </li>
             ))}
           </ul>
