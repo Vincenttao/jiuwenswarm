@@ -54,7 +54,7 @@ export async function requestExecutionView<Method extends keyof ExecutionScopes>
   if (!reply || !matches(reply)) return undefined;
   if (unavailable(reply)) throw new ExecutionAccessError();
   if (reply.ok === false || reply.messageId !== scope.messageId || reply.runId !== scope.runId) return undefined;
-  if (method === 'evidence' && isRedacted(reply)) return undefined;
+  if ((method === 'step' || method === 'evidence') && isRedacted(reply)) return undefined;
   const view = record(reply.view);
   if (!view || !matches(view)) return undefined;
   if (unavailable(view)) throw new ExecutionAccessError();
