@@ -142,10 +142,12 @@ async def admit_native_chat(
         raise PermissionError("Contract review source has no project")
 
     submission_key, content = review.get("submissionKey"), params.get("query")
-    if not _token(submission_key) or not _text(content, _MAX_CONTENT):
+    is_reply = "replyTo" in review
+    empty_reply = is_reply and isinstance(content, str) and content == ""
+    if not _token(submission_key) or not (empty_reply or _text(content, _MAX_CONTENT)):
         raise ValueError("Invalid contract review submission key or content")
 
-    if "replyTo" in review:
+    if is_reply:
         from .contract_review_supplement_reply import resolve_supplement_reply
 
         def submit_reply(source_session: str, source_project: str) -> ContractReviewCommand:
