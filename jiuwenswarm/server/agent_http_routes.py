@@ -195,6 +195,14 @@ def build_http_app(app_services: AppServices) -> FastAPI:
         )
         return await _runtime_contract_review_receipt(request, ctx.request, message_id)
 
+    @app.post(f"{API_PREFIX}/contract-review/commands/{{message_id}}/confirm")
+    async def contract_review_confirm(request: Request, message_id: str) -> JSONResponse:
+        ctx = _context_from_runtime(
+            app_services, request, {}, req_method=ReqMethod.CHAT_SEND,
+            sink=UnaryHTTPSink(), is_stream=False,
+        )
+        return await _runtime_contract_review_confirm(request, ctx.request, message_id)
+
     @app.post(f"{API_PREFIX}/chat/resume")
     async def chat_resume(request: Request):
         return await _runtime_chat(app_services, request, ReqMethod.CHAT_RESUME)
@@ -456,9 +464,22 @@ async def _verify_native_review_plan(command, plan_id: str, rev: int) -> int:
     return 200 if result.status_code == 200 else 503
 
 
-async def _runtime_contract_review_receipt(
-    request: Request, agent_request: AgentRequest, message_id: str,
+_NATIVE_REVIEW_NOT_FOUND = {"code": "NOT_FOUND", "message": "Contract review command not found"}
+_NATIVE_REVIEW_UNAVAILABLE = {"code": "CONTRACT_REVIEW_UNAVAILABLE"}
+_NATIVE_REVIEW_FORBIDDEN = {"code": "FORBIDDEN", "message": "Untrusted contract review source"}
+
+
+def _native_review_response(
+    agent_request: AgentRequest, payload: dict[str, Any], status: int = 200,
 ) -> JSONResponse:
+    return JSONResponse(_client_json({
+        "request_id": agent_request.request_id,
+        "ok": 200 <= status < 300,
+        "payload": payload,
+    }), status_code=status, headers={"Cache-Control": "no-store"})
+
+
+async def _lookup_native_review_command(agent_request: AgentRequest, message_id: str):
     import os
     import sqlite3
 
@@ -467,23 +488,12 @@ async def _runtime_contract_review_receipt(
     from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
     from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
 
-    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
-        return JSONResponse(_client_json({
-            "request_id": agent_request.request_id,
-            "ok": status == 200,
-            "payload": payload,
-        }), status_code=status, headers={"Cache-Control": "no-store"})
-
-    if not _trusted_contract_review_source(request, agent_request):
-        return respond({"code": "FORBIDDEN", "message": "Untrusted contract review source"}, 403)
-
     host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
     if not host_id:
-        return respond({"code": "CONTRACT_REVIEW_DISABLED"}, 503)
+        return _native_review_response(agent_request, {"code": "CONTRACT_REVIEW_DISABLED"}, 503)
 
-    not_found = {"code": "NOT_FOUND", "message": "Contract review command not found"}
     if not agent_request.session_id:
-        return respond(not_found, 404)
+        return _native_review_response(agent_request, _NATIVE_REVIEW_NOT_FOUND, 404)
 
     def read_command():
         return ContractReviewCommandStore.read_scoped(
@@ -496,32 +506,57 @@ async def _runtime_contract_review_receipt(
         with bind_control_tenant(agent_request):
             command = await asyncio.to_thread(read_command)
             if command is None:
-                return respond(not_found, 404)
+                return _native_review_response(agent_request, _NATIVE_REVIEW_NOT_FOUND, 404)
             await recheck_native_source(command)
     except PermissionError:
-        return respond(not_found, 404)
+        return _native_review_response(agent_request, _NATIVE_REVIEW_NOT_FOUND, 404)
     except (OSError, sqlite3.Error, ValueError):
-        return respond({"code": "CONTRACT_REVIEW_UNAVAILABLE"}, 503)
+        return _native_review_response(agent_request, _NATIVE_REVIEW_UNAVAILABLE, 503)
+    return command
+
+
+def _native_review_receipt_plan(receipt: object) -> tuple[str, int] | None:
+    if isinstance(receipt, dict) and "code" not in receipt:
+        plan_id, rev = receipt.get("planId"), receipt.get("rev")
+        if isinstance(plan_id, str) and plan_id.strip() and type(rev) is int and rev > 0:
+            return plan_id, rev
+    return None
+
+
+async def _runtime_contract_review_receipt(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
 
     payload = {"messageId": command.message_id}
     receipt = command.receipt
     if receipt is None:
         return respond({**payload, "status": "pending"})
-    if isinstance(receipt, dict) and "code" not in receipt:
-        plan_id, rev = receipt.get("planId"), receipt.get("rev")
-        if isinstance(plan_id, str) and plan_id.strip() and type(rev) is int and rev > 0:
-            try:
-                with bind_control_tenant(agent_request):
-                    verified = await _verify_native_review_plan(command, plan_id, rev)
-            except PermissionError:
-                verified = 404
-            except (OSError, ValueError):
-                verified = 503
-            if verified == 404:
-                return respond(not_found, 404)
-            if verified != 200:
-                return respond({"code": "CONTRACT_REVIEW_UNAVAILABLE"}, 503)
-            return respond({**payload, "status": "plan_ready", "plan": receipt})
+    plan = _native_review_receipt_plan(receipt)
+    if plan is not None:
+        plan_id, rev = plan
+        try:
+            with bind_control_tenant(agent_request):
+                verified = await _verify_native_review_plan(command, plan_id, rev)
+        except PermissionError:
+            verified = 404
+        except (OSError, ValueError):
+            verified = 503
+        if verified == 404:
+            return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+        if verified != 200:
+            return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+        return respond({**payload, "status": "plan_ready", "plan": receipt})
     code = receipt.get("code") if isinstance(receipt, dict) else None
     if code not in ("FORBIDDEN", "PDF_PAGE_NO_TEXT", "UPSTREAM_REJECTED"):
         code = "UPSTREAM_REJECTED"
@@ -531,6 +566,65 @@ async def _runtime_contract_review_receipt(
         if type(page) is int and 1 <= page <= 2_147_483_647:
             error["page"] = page
     return respond({**payload, "status": "failed", "error": error})
+
+
+def _confirmation_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    body = dict(pairs)
+    if len(body) != len(pairs):
+        raise ValueError("Duplicate confirmation field")
+    return body
+
+
+async def _runtime_contract_review_confirm(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+
+    def respond(payload: dict[str, Any], status: int) -> JSONResponse:
+        return _native_review_response(agent_request, payload, status)
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
+
+    try:
+        body = json.loads(await request.body(), object_pairs_hook=_confirmation_json_object)
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict) or body.keys() != {"planId", "rev", "digest"}:
+        return respond({"code": "INVALID_REQUEST"}, 400)
+    plan_id, shown_rev, shown_digest = body["planId"], body["rev"], body["digest"]
+    if (not isinstance(plan_id, str) or not plan_id.strip()
+            or type(shown_rev) is not int or shown_rev < 1
+            or not isinstance(shown_digest, str) or not shown_digest.strip()):
+        return respond({"code": "INVALID_REQUEST"}, 400)
+
+    command = await _lookup_native_review_command(agent_request, message_id)
+    if isinstance(command, JSONResponse):
+        return command
+    if command.branch != "intake":
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    plan = _native_review_receipt_plan(command.receipt)
+    if plan is None:
+        return respond({"code": "PLAN_NOT_READY"}, 409)
+    if plan[0] != plan_id:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+
+    # Java compares the exact revision and digest shown to the caller.
+    try:
+        with bind_control_tenant(agent_request):
+            payload, status = await _forward_native_review_confirmation(command, shown_rev, shown_digest)
+    except PermissionError:
+        return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    except (OSError, ValueError):
+        return respond(_NATIVE_REVIEW_UNAVAILABLE, 503)
+    return respond(payload, status)
+
+
+async def _forward_native_review_confirmation(
+    command: Any, shown_rev: int, shown_digest: str,
+) -> tuple[dict[str, Any], int]:
+    """Fail closed until Java confirmation delegation is available."""
+    return _NATIVE_REVIEW_UNAVAILABLE, 503
 
 
 async def _runtime_contract_review(
