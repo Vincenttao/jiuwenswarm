@@ -391,11 +391,87 @@ async def _runtime_chat(app_services: AppServices, request: Request, req_method:
     return JSONResponse(_client_json(ctx.sink.body or {}), status_code=ctx.sink.status_code)
 
 
+def _trusted_contract_review_source(request: Request, agent_request: AgentRequest) -> bool:
+    import hmac
+    import os
+
+    token = os.environ.get("JIUWENSWARM_GATEWAY_INTERNAL_TOKEN", "")
+    supplied = request.headers.getlist("x-jiuwen-gateway-internal")
+    return bool(agent_request.user_id and token.strip() and len(supplied) == 1 and hmac.compare_digest(
+        supplied[0].encode("latin-1"), token.encode("utf-8"),
+    ))
+
+
+async def _runtime_contract_review_receipt(
+    request: Request, agent_request: AgentRequest, message_id: str,
+) -> JSONResponse:
+    import os
+    import sqlite3
+
+    from jiuwenswarm.common import utils
+    from jiuwenswarm.enterprise.tenant.tenant_identity import bind_control_tenant
+    from jiuwenswarm.server.runtime.session.contract_review_chat_source import recheck_native_source
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+    def respond(payload: dict[str, Any], status: int = 200) -> JSONResponse:
+        return JSONResponse(_client_json({
+            "request_id": agent_request.request_id,
+            "ok": status == 200,
+            "payload": payload,
+        }), status_code=status, headers={"Cache-Control": "no-store"})
+
+    if not _trusted_contract_review_source(request, agent_request):
+        return respond({"code": "FORBIDDEN", "message": "Untrusted contract review source"}, 403)
+
+    host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
+    if not host_id:
+        return respond({"code": "CONTRACT_REVIEW_DISABLED"}, 503)
+
+    not_found = {"code": "NOT_FOUND", "message": "Contract review command not found"}
+    if not agent_request.session_id:
+        return respond(not_found, 404)
+
+    def read_command():
+        return ContractReviewCommandStore.read_scoped(
+            utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite",
+            host_id=host_id, actor_id=agent_request.user_id, session_id=agent_request.session_id,
+            message_id=message_id,
+        )
+
+    try:
+        with bind_control_tenant(agent_request):
+            command = await asyncio.to_thread(read_command)
+            if command is None:
+                return respond(not_found, 404)
+            await recheck_native_source(command)
+    except PermissionError:
+        return respond(not_found, 404)
+    except (OSError, sqlite3.Error, ValueError):
+        return respond({"code": "CONTRACT_REVIEW_UNAVAILABLE"}, 503)
+
+    payload = {"messageId": command.message_id}
+    receipt = command.receipt
+    if receipt is None:
+        return respond({**payload, "status": "pending"})
+    if isinstance(receipt, dict) and "code" not in receipt:
+        plan_id, rev = receipt.get("planId"), receipt.get("rev")
+        if isinstance(plan_id, str) and plan_id.strip() and type(rev) is int and rev > 0:
+            return respond({**payload, "status": "plan_ready", "plan": receipt})
+    code = receipt.get("code") if isinstance(receipt, dict) else None
+    if code not in ("FORBIDDEN", "PDF_PAGE_NO_TEXT", "UPSTREAM_REJECTED"):
+        code = "UPSTREAM_REJECTED"
+    error = {"code": code}
+    if code == "PDF_PAGE_NO_TEXT":
+        page = receipt.get("page")
+        if type(page) is int and 1 <= page <= 2_147_483_647:
+            error["page"] = page
+    return respond({**payload, "status": "failed", "error": error})
+
+
 async def _runtime_contract_review(
     request: Request, agent_request: AgentRequest, sink: SSESink | UnaryHTTPSink,
 ) -> JSONResponse | StreamingResponse:
     """Admit explicit reviews without invoking the ordinary chat runtime."""
-    import hmac
     import os
     import sqlite3
 
@@ -406,11 +482,7 @@ async def _runtime_contract_review(
             "payload": {"code": code, "message": message},
         }), status_code=status)
 
-    token = os.environ.get("JIUWENSWARM_GATEWAY_INTERNAL_TOKEN", "")
-    supplied = request.headers.getlist("x-jiuwen-gateway-internal")
-    if not token.strip() or len(supplied) != 1 or not hmac.compare_digest(
-        supplied[0].encode("latin-1"), token.encode("utf-8"),
-    ) or not agent_request.user_id:
+    if not _trusted_contract_review_source(request, agent_request):
         return fail(403, "FORBIDDEN", "Untrusted contract review source")
 
     host_id = os.environ.get("REVIEW_NATIVE_HOST_ID", "").strip()
