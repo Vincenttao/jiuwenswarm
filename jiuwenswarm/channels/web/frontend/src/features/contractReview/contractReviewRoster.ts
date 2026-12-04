@@ -11,14 +11,14 @@ type ReviewOperation = {
   operationKey: string;
   action: 'admit' | 'resume';
 } & (
-  | { state: 'dispatchAccepted'; taskId?: string }
+  | { state: 'dispatchAccepted'; taskId: string }
   | { state: Exclude<ReviewDispatchState, 'dispatchAccepted'>; taskId?: never }
 );
 
 type ReviewOpinion =
   | { state: 'ACCEPTED'; revision: number }
-  | { state: 'PENDING_REVIEW' }
-  | { state: 'REJECTED'; reasonCode?: string };
+  | { state: 'PENDING_REVIEW'; revision: number }
+  | { state: 'REJECTED'; revision: number; reasonCode?: string };
 
 export type ContractReviewActivity = {
   attempt: number;
