@@ -2,7 +2,15 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/Button/Button';
 import { Textarea } from '../../components/ui/Textarea/Textarea';
-import { publishContractReviewRoster, reviewCoordinatorId, type ContractReviewRosterMember } from './contractReviewRoster';
+import {
+  publishContractReviewRoster,
+  reviewCoordinatorId,
+  type ContractReviewActivity,
+  type ContractReviewRosterExpert,
+  type ContractReviewRosterMember,
+  type ReviewDispatchState,
+  type ReviewMemberState,
+} from './contractReviewRoster';
 
 export { ContractReviewMembers } from './ContractReviewMembers';
 
@@ -59,7 +67,69 @@ function nonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-type SnapshotExpert = Extract<ContractReviewRosterMember, { kind: 'expert' }>;
+const dispatchStates = new Map<unknown, ReviewDispatchState>([
+  ['PENDING', 'pendingDispatch'],
+  ['PENDING_DISPATCH', 'pendingDispatch'],
+  ['DISPATCHING', 'dispatching'],
+  ['IN_FLIGHT', 'dispatching'],
+  ['PENDING_VERIFICATION', 'pendingVerification'],
+  ['ACCEPTED', 'dispatchAccepted'],
+  ['FAILED', 'dispatchFailed'],
+  ['DISPATCH_FAILED', 'dispatchFailed'],
+]);
+
+function readMemberState(value: unknown): ReviewMemberState | undefined {
+  if (value === 'DELIVERED') return 'delivered';
+  if (value === 'FAILED') return 'failed';
+  const dispatchState = dispatchStates.get(value);
+  return dispatchState === 'dispatchAccepted' ? undefined : dispatchState;
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function readOpinion(value: unknown): ContractReviewActivity['opinion'] {
+  const opinion = record(value);
+  if (!opinion || !positiveInteger(opinion.revision)) return undefined;
+  const { state, revision, reasonCode } = opinion;
+  if (state === 'ACCEPTED') return { state, revision };
+  if (state === 'PENDING_REVIEW') return { state };
+  if (state === 'REJECTED') {
+    return typeof reasonCode === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(reasonCode)
+      ? { state, reasonCode }
+      : { state };
+  }
+  return undefined;
+}
+
+function readActivity(value: unknown): ContractReviewActivity | undefined {
+  const activity = record(value);
+  if (!activity || !positiveInteger(activity.attempt)) return undefined;
+  const { attempt } = activity;
+  const operations: ContractReviewActivity['operations'] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(activity.operations)) {
+    for (const value of activity.operations) {
+      const operation = record(value);
+      if (!operation || operation.attempt !== attempt) continue;
+      const { operationKey, action, taskId } = operation;
+      const state = dispatchStates.get(operation.state);
+      if (!nonBlank(operationKey) || seen.has(operationKey) || (action !== 'admit' && action !== 'resume') || !state) {
+        continue;
+      }
+      seen.add(operationKey);
+      if (state === 'dispatchAccepted' && typeof taskId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(taskId)) {
+        operations.push({ operationKey, action, state, taskId });
+      } else {
+        operations.push({ operationKey, action, state });
+      }
+    }
+  }
+  return { attempt, memberState: readMemberState(activity.memberState), operations, opinion: readOpinion(activity.opinion) };
+}
+
+type SnapshotExpert = Omit<ContractReviewRosterExpert, 'activity' | 'taskState'>;
 
 function readExpert(entity: Record<string, unknown> | undefined): SnapshotExpert | null {
   const payload = record(entity?.payload);
@@ -87,18 +157,22 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
     }
   }
 
-  // A member alone does not establish an assignment. Match the pending task's full identity.
-  const pending = new Set<string>();
+  // Keep task evidence scoped to the full assignment identity, not just the run or specialty.
+  const assignments = new Map<string, Pick<ContractReviewRosterExpert, 'taskState' | 'activity'>>();
   if (Array.isArray(snapshot?.tasks)) {
     for (const value of snapshot.tasks) {
       const task = record(value);
-      if (task?.kind !== 'task' || record(task.payload)?.state !== 'PENDING_DISPATCH') continue;
+      if (task?.kind !== 'task') continue;
+      const payload = record(task.payload);
+      const taskState = readMemberState(payload?.state);
       const expert = readExpert(task);
-      if (expert) pending.add(expert.key);
+      if (expert && taskState && refs.get(expert.messageId)?.planId === expert.planId) {
+        assignments.set(expert.key, { taskState, activity: readActivity(payload?.activity) });
+      }
     }
   }
   let coordinator: string | null = null;
-  const experts = new Map<string, SnapshotExpert>();
+  const experts = new Map<string, ContractReviewRosterExpert>();
   if (Array.isArray(snapshot?.members)) {
     for (const value of snapshot.members) {
       const member = record(value);
@@ -109,8 +183,9 @@ function readSnapshot(value: unknown, unavailable: ReadonlySet<string>) {
         continue;
       }
       const expert = readExpert(member);
-      if (expert && refs.get(expert.messageId)?.planId === expert.planId && pending.has(expert.key)) {
-        experts.set(JSON.stringify([expert.runId, expert.memberId]), expert);
+      const assignment = expert && assignments.get(expert.key);
+      if (expert && assignment) {
+        experts.set(JSON.stringify([expert.runId, expert.memberId]), { ...expert, ...assignment });
       }
     }
   }
