@@ -5842,6 +5842,41 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                 </button>}
                 {micTooltipNode}
 
+                {activeSessionId && workMode !== 'design' && getWebTransport() === 'websocket' && (
+                  <NativeReviewSubmission
+                    key={`${activeSessionId}:${attachmentDraftClearNonce}`}
+                    sessionId={activeSessionId}
+                    getInstruction={extractRichContent}
+                    ordinaryAttachments={attachments.length > 0 || referencedAssetCards.length > 0 || isPreparingFiles}
+                    ensureSession={onEnsureSession}
+                    request={webRequest}
+                    disabled={composerDisabled || modeSwitchPending || isListening || isTranscribing || isLoadingHistory}
+                    onAccepted={(sessionId, messageId, instruction) => {
+                      const chat = useChatStore.getState();
+                      const currentSkills = useSessionStore.getState().getRuntime(sessionId)?.selectedSkills ?? EMPTY_SKILLS;
+                      const editor = inputRef.current;
+                      if (
+                        chat.activeSessionId === sessionId &&
+                        (activeSessionId === sessionId || activeSessionId === NEW_CONVERSATION_ID) &&
+                        chat.getRuntime(sessionId)?.inputValue === inputValue &&
+                        JSON.stringify(currentSkills) === JSON.stringify(selectedSkills) &&
+                        (editor ? extractRichContent() === instruction : inputValue === instruction)
+                      ) {
+                        chat.setInputValue(sessionId, '');
+                        clearSelectedSkills(sessionId);
+                        if (editor) {
+                          editor.replaceChildren();
+                          setComposerSuggestion(null);
+                        } else {
+                          // The first submission can replace the welcome editor with a new instance.
+                          window.dispatchEvent(new CustomEvent('chat-input-sync', { detail: { sessionId, value: '' } }));
+                        }
+                      }
+                      window.dispatchEvent(new CustomEvent('contract-review-submitted', { detail: { sessionId, messageId } }));
+                    }}
+                  />
+                )}
+
                 <ApplicationPluginTaskInputActions
                   eligible={fullDuplexActionEligible && (!isTeamMode || isDesignLanding)}
                   hasTextDraft={hasTextDraft}
