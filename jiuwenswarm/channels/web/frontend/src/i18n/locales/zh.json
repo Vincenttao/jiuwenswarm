@@ -17,6 +17,12 @@
       "unavailable": "报告当前不可查看",
       "requiresReview": "复核中"
     },
+    "opinion": {
+      "open": "查看已验收意见",
+      "close": "收起已验收意见",
+      "loading": "正在读取已验收意见…",
+      "unavailable": "该专家意见当前不可查看"
+    },
     "instruction": "原始指令",
     "specialists": "会审专家",
     "roster": {
