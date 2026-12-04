@@ -210,6 +210,7 @@ function ConflictDetails({ scope, request }: { scope: OpinionConflictsScope; req
     if (busy.current) return;
     const token = generation.current + 1;
     generation.current = token;
+    const committedAtStart = committed.current;
     const isCurrent = () => mounted.current && generation.current === token;
     if (initial) {
       setRead({ kind: 'loading' });
