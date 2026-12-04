@@ -431,6 +431,7 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     payload: binding }];
   const calls = [];
   let redacted = false;
+  let evidenceRevoked = false;
   const view = await mount(async (method, params) => {
     if (method === 'contract_review.snapshot') return { ...snapshot, highSequence: 4, members, tasks };
     calls.push([method, params]);
@@ -453,9 +454,13 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
         break;
       case 'contract_review.step':
         result = redacted ? { seq: 1, kind: 'tool', redacted: true } : {
-          seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1'],
+          seq: 1, stepId: 'read', kind: 'tool', phase: 'END', toolName: '读取原页', inputRefs: ['C1@V1:1', 'C1@V1'],
           occurredAt: '2026-12-04T00:00:00Z', safeError: '示例安全摘要',
         };
+        break;
+      case 'contract_review.evidence':
+        if (evidenceRevoked) throw Object.assign(new Error('不可展示的存储路径'), { code: 'NOT_FOUND' });
+        result = { materialId: 'C1', version: 1, page: 1, text: '引用中的支付条款原文' };
         break;
       default:
         assert.fail(`unexpected request ${method}`);
@@ -491,6 +496,15 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     assert.match(detail().textContent, /2026/);
     assert.match(detail().textContent, /示例安全摘要/);
     assert.deepEqual(calls.at(-1), ['contract_review.step', { ...scope, attempt: 1, seq: 1 }]);
+    assert.equal(view.container.querySelector('[data-testid="contract-review-open-evidence-C1@V1"]'), null);
+    await view.click('contract-review-open-evidence-C1@V1:1');
+    const evidence = () => view.container.querySelector('[data-testid="contract-review-evidence-page"]');
+    assert.match(evidence().textContent, /引用中的支付条款原文/);
+    assert.match(evidence().textContent, /第 1 页/);
+    assert.deepEqual(calls.at(-1), ['contract_review.evidence', { ...scope, attempt: 1, seq: 1, ref: 'C1@V1:1' }]);
+    evidenceRevoked = true;
+    await waitForNativeReview(() => !evidence()?.textContent.includes('引用中的支付条款原文'), 240);
+    assert.doesNotMatch(view.container.textContent, /不可展示的存储路径/);
     redacted = true;
     await view.click('contract-review-trace-step-1');
     assert.doesNotMatch(detail().textContent, /C1@V1:1|读取原页|示例安全摘要/);
@@ -498,5 +512,6 @@ test('opens the native execution graph, navigates expert attempts, and refreshes
     await view.render('another', false);
     assert.equal(view.container.querySelector('[data-testid="contract-review-graph"]'), null);
     assert.equal(detail(), null);
+    assert.equal(evidence(), null);
   } finally { await view.close(); }
 });
