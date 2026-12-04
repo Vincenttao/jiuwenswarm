@@ -850,7 +850,7 @@ async def _runtime_contract_review(
         ContractReviewCommandStore,
         SubmissionConflict,
     )
-    from jiuwenswarm.server.runtime.session.contract_review_upload import UploadNotReady
+    from jiuwenswarm.server.runtime.attachments.contract_review_upload import UploadNotReady
     from jiuwenswarm.server.runtime.session.session_metadata import get_session_metadata
 
     def open_store() -> ContractReviewCommandStore:
