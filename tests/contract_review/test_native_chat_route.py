@@ -42,6 +42,12 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                     rejected = await client.post(endpoint, headers=headers, json=data)
                     self.assertEqual(403, rejected.status_code)
+                    legacy = await client.post("/api/v1/chat", headers=trusted, json={
+                        "user_id": "alice", "session_id": "session-a", "params": data,
+                    })
+                    self.assertEqual(403, legacy.status_code)
+                    invalid = await client.post(endpoint, headers=trusted, json=dict(data, contract_review=None))
+                    self.assertEqual(400, invalid.status_code)
                     accepted = await client.post(endpoint, headers=trusted, json=data)
                     self.assertEqual(202, accepted.status_code, accepted.text)
                     retried = await client.post(endpoint, headers=trusted, json=data)
