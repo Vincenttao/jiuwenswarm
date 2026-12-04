@@ -667,7 +667,7 @@ export function ToolPanel({
               ) : hasReviewMembers ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   <div className={`overflow-y-auto p-4 ${subagentCount > 0 ? 'max-h-[50%] shrink-0 border-b border-border' : ''}`}>
-                    <ContractReviewMembers sessionId={resolvedSessionId} MemberRow={MemberListItem} />
+                    <ContractReviewMembers sessionId={resolvedSessionId} />
                   </div>
                   {subagentCount > 0 && expandedSubagents}
                 </div>
