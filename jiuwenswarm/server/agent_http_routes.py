@@ -1534,7 +1534,7 @@ async def _runtime_contract_review_plan(
     if not _trusted_contract_review_source(request, agent_request):
         return respond(_NATIVE_REVIEW_FORBIDDEN, 403)
 
-    edit = None
+    edit = refresh = None
     if request.method == "PATCH":
         raw = await request.body()
         if len(raw) > _NATIVE_REVIEW_EDIT_MAX_BYTES:
@@ -1543,12 +1543,22 @@ async def _runtime_contract_review_plan(
             edit = _parse_native_review_edit(raw)
         except (ValueError, RecursionError):
             return respond({"code": "INVALID_REQUEST"}, 400)
+    elif request.method == "POST":
+        raw = await request.body()
+        if len(raw) > _NATIVE_REVIEW_REFRESH_MAX_BYTES:
+            return respond({"code": "PAYLOAD_TOO_LARGE"}, 413)
+        try:
+            refresh = _parse_native_review_refresh(raw)
+        except (ValueError, RecursionError):
+            return respond({"code": "INVALID_REQUEST"}, 400)
 
     command = await _lookup_native_review_command(agent_request, message_id)
     if isinstance(command, JSONResponse):
         return command
     if command.branch != "intake":
         return respond(_NATIVE_REVIEW_NOT_FOUND, 404)
+    if refresh is not None:
+        return await _refresh_native_review_plan(agent_request, command, *refresh)
     binding = _native_review_receipt_plan(command.receipt)
     if binding is None:
         return respond({"code": "PLAN_NOT_READY"}, 409)
