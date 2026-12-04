@@ -78,11 +78,20 @@ const dispatchStates = new Map<unknown, ReviewDispatchState>([
   ['DISPATCH_FAILED', 'dispatchFailed'],
 ]);
 
+const memberStates = new Map<unknown, ReviewMemberState>([
+  ['DELIVERED', 'delivered'],
+  ['FAILED', 'failed'],
+  ['DELIVERY_FAILED', 'deliveryFailed'],
+  ['IN_REVIEW', 'inReview'],
+  ['INPUT_REQUIRED', 'inputRequired'],
+  ['PENDING_REVIEW', 'pendingReview'],
+  ['OWNER_REVIEW', 'ownerReview'],
+  ['PENDING_RECONCILIATION', 'pendingReconciliation'],
+]);
+
 function readMemberState(value: unknown): ReviewMemberState | undefined {
-  if (value === 'DELIVERED') return 'delivered';
-  if (value === 'FAILED') return 'failed';
   const dispatchState = dispatchStates.get(value);
-  return dispatchState === 'dispatchAccepted' ? undefined : dispatchState;
+  return memberStates.get(value) ?? (dispatchState === 'dispatchAccepted' ? undefined : dispatchState);
 }
 
 function positiveInteger(value: unknown): value is number {
