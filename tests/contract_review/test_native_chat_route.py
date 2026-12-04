@@ -75,6 +75,86 @@ class NativeChatRouteTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("核对付款", command.message["content"])
             self.assertIsNone(store.claim(now=10, lease_seconds=5))
 
+    async def test_native_supplement_admission_resolves_the_original_reply_card_before_queueing(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "contract_review_commands.sqlite"
+            store = ContractReviewCommandStore(path)
+            source = store.submit("desktop", "alice", "original", "original-intake", "intake",
+                                  {"content": "审查付款安排", "files": []}, {"project": "bridge"})
+            lease = store.claim(now=10, lease_seconds=5)
+            self.assertTrue(store.complete(source.message_id, lease.lease_token, {
+                "planId": "p1", "rev": 1, "intakeId": "i1", "digest": "a" * 64,
+            }, now=11))
+            origin = store.read_scoped(path, host_id="desktop", actor_id="alice", session_id="original",
+                                       message_id=source.message_id)
+            roster = [{"memberId": "legal-1", "specialty": "legal", "expert": "legal-v1"},
+                      {"memberId": "finance-1", "specialty": "finance", "expert": "finance-v1"}]
+            self.assertTrue(store.import_native_confirmation(origin, "run-1", roster, plan_rev=2))
+            fields = {"memberId": "finance-1", "attempt": 1, "requestId": "needs-measurement",
+                      "role": "bill-of-quantities"}
+            card_id = "supplement-" + hashlib.sha256(
+                json.dumps(["run-1", "finance-1", 1, "needs-measurement"], separators=(",", ":")).encode(),
+            ).hexdigest()
+            from jiuwenswarm.server.runtime.session.contract_review_projection import ContractReviewProjectionStore
+            projection = ContractReviewProjectionStore(path)
+            projection.upsert_review_event(
+                host_id="desktop", session_id="original", project_id="bridge", kind="card", entity_id=card_id,
+                event_id="fixture-supplement", version=1, payload={
+                    "type": "supplement-request", "messageId": source.message_id, "planId": "p1",
+                    "planRev": 2, "runId": "run-1", **fields,
+                },
+            )
+            file_ref = "d" * 64
+            upload = {"fileRef": file_ref, "filename": f"review-{file_ref}.pdf", "role": "bill-of-quantities"}
+            payload = {"query": "补交第二期计量表", "contract_review": {
+                "replyTo": card_id, "submissionKey": "supp-1", "usageDecision": "attachment", "files": [upload],
+                "memberId": "legal-1", "project": "other",
+            }}
+            headers = {"x-user-id": "alice", "x-session-id": "original", "x-channel-id": "web",
+                       "x-jiuwen-gateway-internal": "test-gateway-token"}
+            ordinary = AsyncMock()
+            with patch("jiuwenswarm.server.agent_http_routes._register_declared_routes"):
+                app = build_http_app(AppServices())
+            with patch.dict("os.environ", {"REVIEW_NATIVE_HOST_ID": "desktop",
+                                             "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "test-gateway-token"}), \
+                    patch("jiuwenswarm.common.utils.get_agent_sessions_dir", return_value=root / "sessions"), \
+                    patch("jiuwenswarm.server.runtime.session.session_metadata.get_session_metadata",
+                          return_value={"user_id": "alice", "project_id": "bridge"}), \
+                    patch("jiuwenswarm.server.runtime.session.contract_review_chat_source._require_managed_upload") as staged, \
+                    patch("jiuwenswarm.server.http_chat.handle_http_chat", ordinary):
+                url = "/api/v1/chat/completions"
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    copied = await client.post(url, headers=dict(headers, **{"x-session-id": "other"}), json=payload)
+                    self.assertIn(copied.status_code, (403, 404), copied.text)
+                    self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="supplement"))
+                    staged.assert_not_called()
+                    wrong_role = {"query": payload["query"], "contract_review": {
+                        **payload["contract_review"], "files": [dict(upload, role="drawing")],
+                    }}
+                    wrong = await client.post(url, headers=headers, json=wrong_role)
+                    self.assertIn(wrong.status_code, (400, 422))
+                    self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="supplement"))
+                    accepted = await client.post(url, headers=headers, json=payload)
+                    self.assertEqual(202, accepted.status_code, accepted.text)
+                    first = accepted.json()["data"]["messageId"]
+                    replay = await client.post(url, headers=headers, json=payload)
+                    self.assertEqual(first, replay.json()["data"]["messageId"])
+                    changed = await client.post(url, headers=headers, json=dict(payload, query="变更提交"))
+                    self.assertEqual(409, changed.status_code)
+                    claim = store.claim(now=12, lease_seconds=5, branch="supplement")
+                    self.assertEqual(first, claim.message_id)
+                    self.assertEqual({"project": "bridge", "replyTo": card_id, "sourceMessageId": source.message_id,
+                                      "planId": "p1", "planRev": 2, "runId": "run-1", **fields}, claim.target)
+                    self.assertEqual({"content": "补交第二期计量表", "usageDecision": "attachment", "files": [upload]},
+                                     claim.message)
+                    self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="supplement"))
+                    self.assertIsNone(store.claim(now=12, lease_seconds=5, branch="intake"))
+                    staged.assert_called_with("original", "alice", "bridge", file_ref, upload["filename"])
+                    ordinary.assert_not_awaited()
+
     async def test_native_plan_receipt_requires_the_original_session_and_current_access(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
