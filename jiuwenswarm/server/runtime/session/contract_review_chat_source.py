@@ -277,7 +277,8 @@ async def authorize_native_intake(command: ContractReviewCommand, signing_key: b
 
     now = int(time.time())
     claims = {"iss": "workswarm-contract-review", "aud": "contract-review", "sub": actor,
-              "iat": now, "exp": now + 300, "project": project}
+              "iat": now, "exp": now + 300, "project": project,
+              "sourceSessionId": command.session_id}
     signed = encode(b'{"alg":"HS256","typ":"JWT"}') + b"." + encode(json.dumps(claims).encode())
     return (signed + b"." + encode(hmac.digest(signing_key, signed, "sha256"))).decode("ascii")
 

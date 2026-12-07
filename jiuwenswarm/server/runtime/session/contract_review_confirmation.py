@@ -9,7 +9,6 @@ from urllib.parse import quote
 
 import httpx
 
-from .contract_review_chat_source import with_native_source_lock
 from .contract_review_commands import (
     ContractReviewCommand,
     ContractReviewCommandStore,
@@ -166,6 +165,8 @@ async def recover_native_confirmation(
         return
 
     # Ownership and lifecycle may have changed while the signed GET was in flight.
+    from .contract_review_chat_source import with_native_source_lock
+
     await with_native_source_lock(
         command.actor_id, command.session_id,
         lambda _session, _project: store.import_native_confirmation(

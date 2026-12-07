@@ -6,6 +6,8 @@
     "pdfPageNoTextAtPage": "无法从扫描版 PDF 的第 {{page}} 页提取文字，请上传可搜索的 PDF 后重试。"
   },
   "contractReview": {
+    "demoPanel": "会审进度",
+    "closeDemo": "关闭",
     "title": "合同会审",
     "open": "查看会审方案",
     "revision": "第 {{rev}} 版",

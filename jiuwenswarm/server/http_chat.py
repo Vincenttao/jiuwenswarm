@@ -66,6 +66,12 @@ async def handle_http_chat(ctx: RequestContext) -> None:
         )
 
     try:
+        from jiuwenswarm.server.runtime.session.contract_review_http_conversation import (
+            route_http_conversation,
+        )
+
+        if await route_http_conversation(ctx):
+            return
         with scoped_runtime_push_handler(
             {
                 "request_id": request.request_id,

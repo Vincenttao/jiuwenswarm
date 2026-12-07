@@ -909,6 +909,61 @@ async def _request_native_review_plan(
 ):
     from urllib.parse import quote
 
+    from jiuwenswarm.common import utils
+    from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+    queue = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
+    ownership = ContractReviewCommandStore.route_of(queue, command.message_id)
+    if ownership is not None and ownership[0] == "HUB":
+        import os
+
+        import httpx
+
+        from jiuwenswarm.server.runtime.session.contract_review_chat_source import authorize_native_intake
+        from jiuwenswarm.server.runtime.session.contract_review_hub_client import (
+            ContractReviewHubClient,
+            HubRpcError,
+            configured_signing_key,
+        )
+
+        hub_url = os.getenv("REVIEW_HUB_URL", "").strip()
+        if not hub_url:
+            return 503
+        signing_key = configured_signing_key()
+        authorizer = None
+        if signing_key is not None:
+            from functools import partial
+            authorizer = partial(authorize_native_intake, signing_key=signing_key)
+        try:
+            async with ContractReviewHubClient(
+                hub_url, token=os.getenv("REVIEW_HUB_TOKEN", ""), command_store_path=queue,
+                token_authorizer=authorizer,
+            ) as hub:
+                if digest is not None:
+                    result = await hub.confirm_plan(command, {
+                        "planId": plan_id, "expectedRevision": rev,
+                    })
+                    status = 200 if result.get("replay") is True else 201
+                elif edit is not None:
+                    body = json.loads(edit)
+                    revision = body.pop("rev")
+                    result = await hub.revise_plan(command, {
+                        "planId": plan_id, "expectedRevision": revision, "edit": body,
+                    })
+                    status = 200
+                elif refresh is not None:
+                    return 400
+                else:
+                    result = await hub.get_task(command)
+                    status = 200
+            task = result.get("task") if isinstance(result.get("task"), dict) else result
+            return httpx.Response(status, json=task)
+        except HubRpcError as exc:
+            status = 409 if exc.code in (-32001, -32002) else 503
+            return httpx.Response(status, json={"code": "REVISION_CONFLICT" if status == 409 else "HUB_UNAVAILABLE"})
+        except (httpx.HTTPError, ValueError, OSError):
+            return 503
+
     if plan_id in (".", ".."):
         return 404
     path = f"/plans/{quote(plan_id, safe='')}"
@@ -2071,6 +2126,15 @@ async def _runtime_contract_review_receipt(
         return respond({**payload, "status": "pending"})
     code = receipt.get("code") if isinstance(receipt, dict) else None
     if command.branch == "supplement" and not isinstance(code, str):
+        from jiuwenswarm.common import utils
+        from jiuwenswarm.server.runtime.session.contract_review_commands import ContractReviewCommandStore
+
+        queue = utils.get_agent_sessions_dir().parent / "contract_review_commands.sqlite"
+        ownership = await asyncio.to_thread(ContractReviewCommandStore.route_of, queue, command.message_id)
+        if ownership is not None and ownership[0] == "HUB":
+            return respond({**payload, "status": "supplement_received", "supplement": {
+                "submissionId": receipt.get("submissionId"), "usageDecision": receipt.get("usageDecision"),
+            }})
         with bind_control_tenant(agent_request):
             supplement = await _verify_native_supplement_receipt(command)
         if supplement == 404:
@@ -2332,6 +2396,7 @@ async def _runtime_contract_review(
     from jiuwenswarm.server.runtime.session.contract_review_chat_source import admit_native_chat
     from jiuwenswarm.server.runtime.session.contract_review_commands import (
         ContractReviewCommandStore,
+        RouteConflict,
         SubmissionConflict,
     )
     from jiuwenswarm.server.runtime.attachments.contract_review_upload import UploadNotReady
@@ -2351,6 +2416,8 @@ async def _runtime_contract_review(
         return fail(403, "FORBIDDEN", "Contract review source unavailable")
     except UploadNotReady:
         return _native_review_response(agent_request, {"code": "UPLOAD_NOT_READY"}, 409)
+    except RouteConflict:
+        return fail(409, "ROUTE_CONFLICT", "Submission key belongs to a different review route")
     except SubmissionConflict:
         return fail(409, "SUBMISSION_CONFLICT", "Submission key already binds different input")
     except ValueError:

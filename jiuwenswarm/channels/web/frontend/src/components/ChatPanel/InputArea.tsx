@@ -63,6 +63,7 @@ import { designLandingModelProblem } from '../../features/designer/designLanding
 import { FileIcon } from '../FileIcon';
 import { getEvolutionPillLabel } from './evolution-status';
 import { webRequest } from '../../services/webClient';
+import { DemoReviewPanel } from '../../features/contractReview/DemoReviewPanel';
 import { NativeReviewSubmission } from '../../features/contractReview/NativeReviewSubmission';
 import { GitIdentityOption } from './GitIdentityOption';
 import {
@@ -5841,6 +5842,9 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                   )}
                 </button>}
                 {micTooltipNode}
+
+                {['localhost', '127.0.0.1'].includes(window.location.hostname) &&
+                  new URLSearchParams(window.location.search).get('reviewDemo') === '1' && <DemoReviewPanel />}
 
                 {activeSessionId && workMode !== 'design' && getWebTransport() === 'websocket' && (
                   <NativeReviewSubmission

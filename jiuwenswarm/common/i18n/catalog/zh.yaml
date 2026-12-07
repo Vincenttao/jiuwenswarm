@@ -40,4 +40,9 @@ enterprise.team.predefined_size_over: "无法创建：该团队预设 {team_size
 enterprise.team.recruit_constraint: "【团队人数约束】本次含组长共 {size} 人，再招募 {recruit} 名队员。侧边成员列表不含组长，不要因为列表里没有组长而再多招募一人。"
 enterprise.team.workflow_unavailable: "工作流控制不可用，发送一条消息唤醒团队后即可使用。"
 enterprise.team.dissolved_remote_idle: "团队已清空并解散，远端成员已恢复为空闲状态。"
+contract_review.accepted: "专业会审委托已受理，将沿用原会话更新计划和结果。"
+contract_review.clarify: "请补充希望完成的具体任务、处理对象和预期结果。"
+contract_review.route_conflict: "该消息已由另一种会审入口受理，不能更改归属。"
+contract_review.intake_rejected: "无法受理该会审请求，请检查会话、项目和原始消息。"
+
 enterprise.team.dissolve_cleanup_incomplete: "团队解散清理未完成，请查看后端日志确认原因。"

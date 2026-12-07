@@ -40,4 +40,9 @@ enterprise.team.predefined_size_over: "Cannot create: this team template has {te
 enterprise.team.recruit_constraint: "[Team size constraint] This run has {size} members including the leader; recruit {recruit} more teammates. The sidebar list omits the leader — do not recruit an extra person because the leader is missing from that list."
 enterprise.team.workflow_unavailable: "Workflow control is unavailable. Send a message to wake the team, then try again."
 enterprise.team.dissolved_remote_idle: "The team has been cleared and dissolved; remote members are idle again."
+contract_review.accepted: "The professional review was accepted. Its plan and results will remain in this conversation."
+contract_review.clarify: "Please specify the task, the material to process, and the expected result."
+contract_review.route_conflict: "This message was already accepted by the other review route and cannot change ownership."
+contract_review.intake_rejected: "The review request cannot be accepted. Check the session, project, and original message."
+
 enterprise.team.dissolve_cleanup_incomplete: "Team dissolve cleanup did not finish; check backend logs for details."

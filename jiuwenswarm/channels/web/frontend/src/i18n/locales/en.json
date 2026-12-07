@@ -6,6 +6,8 @@
     "pdfPageNoTextAtPage": "Could not extract text from page {{page}} of the scanned PDF. Upload a searchable PDF and try again."
   },
   "contractReview": {
+    "demoPanel": "Review progress",
+    "closeDemo": "Close",
     "title": "Contract review",
     "open": "View review plan",
     "revision": "Revision {{rev}}",

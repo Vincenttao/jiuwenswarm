@@ -458,7 +458,12 @@ class ExecutionRequests:
 
         _tenant_cm = bind_control_tenant(request)
         _tenant_cm.__enter__()
+        review_token = None
         try:
+            if request.req_method == ReqMethod.CHAT_SEND:
+                from jiuwenswarm.server.runtime.session.contract_review_experts import finish_expert_turn, prepare_expert_turn
+
+                review_token = prepare_expert_turn(request)
             if self._request_requires_sandbox_bootstrap(request):
                 preparation = getattr(self, "_sandbox_start_task", None)
                 if preparation is not None:
@@ -1258,6 +1263,8 @@ class ExecutionRequests:
             if pending_chat_request is not None:
                 runtime, session_id, request_id = pending_chat_request
                 runtime.end_chat_request(session_id, request_id)
+            if review_token is not None:
+                finish_expert_turn(review_token)
             _tenant_cm.__exit__(None, None, None)
 
     @staticmethod

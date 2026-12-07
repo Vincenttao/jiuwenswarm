@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from functools import partial
 from pathlib import Path
 
@@ -120,20 +120,72 @@ async def _poll(
         await asyncio.sleep(0.5 if recovery else 0.25)
 
 
+async def _poll_hub(hub_url: str, token: str, host_id: str, signing_key: bytes | None = None) -> None:
+    from .contract_review_chat_source import authorize_native_intake, recheck_native_source
+    from .contract_review_hub_client import ContractReviewHubClient
+    from .contract_review_hub_runner import ContractReviewHubRunner
+
+    token_authorizer = partial(authorize_native_intake, signing_key=signing_key) if signing_key else None
+
+    async def hub_authorizer(command):
+        await recheck_native_source(command)
+        return "hub-source-authorized"
+
+    while True:
+        for tenant, queue in _queues():
+            try:
+                scope = TenantContext.scoped(tenant) if tenant is not None else nullcontext()
+                with scope:
+                    store = await asyncio.to_thread(ContractReviewCommandStore, queue)
+                    async with ContractReviewHubClient(
+                        hub_url, token=token, command_store_path=queue, token_authorizer=token_authorizer,
+                    ) as client:
+                        runner = ContractReviewHubRunner(store, client, recheck_native_source)
+                        async with httpx.AsyncClient(trust_env=False) as supplement_http:
+                            supplements = NativeSupplementRunner(
+                                store, supplement_http,
+                                partial(authorize_native_intake, signing_key=signing_key)
+                                if signing_key else hub_authorizer,
+                                open_native_upload, hub_only=True,
+                            )
+                            async with asyncio.timeout(30):
+                                await runner.run_once(host_id)
+                                await runner.recover_projection(host_id)
+                                await supplements.run_once(host_id=host_id)
+            except Exception as exc:
+                logger.warning("Hub review attempt deferred (%s)", type(exc).__name__)
+        await asyncio.sleep(0.25)
+
+
 @asynccontextmanager
 async def native_review_lifespan(_app):
     host_id = os.getenv("REVIEW_NATIVE_HOST_ID", "").strip()
     api_url = os.getenv("REVIEW_API_URL", "").strip()
     signing_key = os.getenv("REVIEW_WORKBENCH_SIGNING_KEY", "").encode("utf-8")
-    if not (host_id and api_url and signing_key):
+    hub_url = os.getenv("REVIEW_HUB_URL", "").strip()
+    if not host_id or not ((api_url and signing_key) or hub_url):
         yield
         return
-    async with httpx.AsyncClient(base_url=api_url, timeout=10, trust_env=False) as client:
-        tasks = (
-            asyncio.create_task(_poll(client, host_id, signing_key), name="native-contract-review"),
-            asyncio.create_task(_poll(client, host_id, signing_key, recovery=True), name="native-review-recovery"),
-            asyncio.create_task(_poll(client, host_id, signing_key, supplement=True), name="native-review-supplement"),
-        )
+    from .contract_review_hub_client import ContractReviewHubClient
+
+    tasks = []
+    async with AsyncExitStack() as stack:
+        if api_url and signing_key:
+            client = await stack.enter_async_context(httpx.AsyncClient(
+                base_url=api_url, timeout=10, trust_env=False,
+            ))
+            tasks.extend((
+                asyncio.create_task(_poll(client, host_id, signing_key), name="native-contract-review"),
+                asyncio.create_task(_poll(client, host_id, signing_key, recovery=True), name="native-review-recovery"),
+                asyncio.create_task(_poll(client, host_id, signing_key, supplement=True), name="native-review-supplement"),
+            ))
+        if hub_url:
+            # This worker is deliberately independent of the current route mode:
+            # rollback must not strand commands already assigned to an older epoch.
+            from .contract_review_hub_client import configured_signing_key
+            tasks.append(asyncio.create_task(_poll_hub(
+                hub_url, os.getenv("REVIEW_HUB_TOKEN", ""), host_id, configured_signing_key(),
+            ), name="hub-contract-review"))
         try:
             yield
         finally:

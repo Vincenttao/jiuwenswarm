@@ -1,0 +1,1 @@
+{"ports": {"demo-controlled-hub": 19081, "legal-1": 19011, "finance-1": 19012}, "hub_key": "feat003-local-demo-signing-key-not-for-production-0123456789", "expert_token": "demo-controlled-expert-token"}

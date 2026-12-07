@@ -121,21 +121,25 @@ class NativeSupplementRunner:
         client: httpx.AsyncClient,
         authorizer: Authorizer,
         open_file: FileOpener,
+        *, hub_only: bool = False,
     ) -> None:
         self._store = store
         self._client = client
         self._authorizer = authorizer
         self._open_file = open_file
+        self._hub_only = hub_only
 
     def _claim(self, host_id: str, now: float, lease_seconds: float) -> ContractReviewCommand | None:
         until = now + lease_seconds
         if not host_id or not math.isfinite(now) or not math.isfinite(until) or until <= now:
             raise ValueError("A host and a finite positive lease are required")
         with self._store._transaction() as conn:
-            row = conn.execute("""
+            hub_filter = """AND EXISTS (SELECT 1 FROM contract_review_routes r
+                WHERE r.message_id=contract_review_commands.message_id AND r.route='HUB')""" if self._hub_only else ""
+            row = conn.execute(f"""
                 SELECT sequence FROM contract_review_commands
                 WHERE host_id = ? AND branch = 'supplement' AND receipt IS NULL
-                    AND (lease_until IS NULL OR lease_until <= ?)
+                    AND (lease_until IS NULL OR lease_until <= ?) {hub_filter}
                 ORDER BY sequence LIMIT 1
             """, (host_id, now)).fetchone()
             if row is None:
@@ -185,6 +189,47 @@ class NativeSupplementRunner:
 
         return await asyncio.to_thread(complete)
 
+    async def _run_hub(self, command, source, supplement: _Supplement, binding) -> dict[str, str]:
+        import os
+
+        from .contract_review_hub_client import ContractReviewHubClient, configured_signing_key
+        from .contract_review_hub_snapshot import _parse_hub_snapshot
+
+        if supplement.usage != "attachment":
+            raise _StaleSupplement
+        hub_url = os.getenv("REVIEW_HUB_URL", "").strip()
+        if not hub_url:
+            raise httpx.ConnectError("HUB URL is not configured")
+        signing_key = configured_signing_key()
+        if signing_key is None:
+            await self._authorize(command)
+        async with ContractReviewHubClient(
+            hub_url, token=os.getenv("REVIEW_HUB_TOKEN", ""), command_store_path=self._store.path,
+            token_authorizer=self._authorizer if signing_key is not None else None,
+        ) as hub:
+            proof = _parse_hub_snapshot(await hub.get_task(source), source, binding)
+            request = supplement.request
+            if proof is None or proof.plan_rev != supplement.plan_rev or proof.run_id != supplement.run_id:
+                raise _StaleSupplement
+            if not any((item.member_id, item.attempt, item.request_id, item.role)
+                       == (request.member_id, request.attempt, request.request_id, request.role)
+                       for item in proof.supplement_requests):
+                raise _StaleSupplement
+            if signing_key is None:
+                await self._authorize(command)
+            await hub.supplement_review(source, {
+                "commandId": command.message_id,
+                "input": {
+                    "batchId": supplement.run_id, "memberTaskId": request.member_id,
+                    "attempt": request.attempt, "requestId": request.request_id,
+                    "materialId": supplement.file_ref, "version": 1,
+                    "uploadKey": command.message_id,
+                    "reason": f"Explicit native supplement usage: {supplement.usage}",
+                },
+            })
+        return {"submissionId": command.message_id, "usageDecision": supplement.usage,
+                "operationKey": command.message_id}
+
     async def _authorize(self, command: ContractReviewCommand) -> str:
         token = await self._authorizer(command)
         if not _header(token, 4096):
@@ -222,6 +267,10 @@ class NativeSupplementRunner:
         if (binding is None or binding[0] != supplement.project or binding[2] != supplement.plan_id
                 or binding[3] > supplement.plan_rev):
             raise _StaleSupplement
+
+        ownership = await asyncio.to_thread(self._store.route_of, self._store.path, source.message_id)
+        if ownership is not None and ownership[0] == "HUB":
+            return await self._run_hub(command, source, supplement, binding)
 
         token = await self._authorize(command)
         project_path = f"/v1/projects/{_segment(supplement.project)}"

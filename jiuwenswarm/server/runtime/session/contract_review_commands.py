@@ -12,7 +12,7 @@ import math
 import sqlite3
 import uuid
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -153,6 +153,8 @@ class NativeSupplementRequest:
     attempt: int
     request_id: str
     role: str
+    required_roles: tuple[str, ...] = field(default=(), kw_only=True)
+    reason: str = field(default="", kw_only=True)
 
     @classmethod
     def parse(cls, value: object) -> NativeSupplementRequest | None:
@@ -176,11 +178,16 @@ class NativeSupplementRequest:
 
     def card_payload(self, message_id: str, plan_id: str, plan_rev: int, run_id: str) -> dict[str, str | int]:
         """Build the public card from the request and its scoped plan proof."""
-        return {
+        payload = {
             "type": "supplement-request", "messageId": message_id, "planId": plan_id, "planRev": plan_rev,
             "runId": run_id, "memberId": self.member_id, "attempt": self.attempt,
             "requestId": self.request_id, "role": self.role,
         }
+        if self.required_roles:
+            payload["requiredMaterialRoles"] = list(self.required_roles)
+        if self.reason:
+            payload["reason"] = self.reason
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +227,10 @@ class NativeSupplementDecision(NativeSupplementRequest):
         payload.update(type="supplement-decision", submissionId=self.submission_id,
                        materialId=self.material_id, version=self.version)
         return payload
+
+
+class RouteConflict(SubmissionConflict):
+    """The original submission key is already owned by the other route."""
 
 
 class ContractReviewCommandStore:
@@ -262,6 +273,17 @@ class ContractReviewCommandStore:
                     run_id TEXT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS contract_review_routes (
+                    message_id TEXT PRIMARY KEY NOT NULL REFERENCES contract_review_commands(message_id),
+                    route TEXT NOT NULL CHECK (route IN ('HUB', 'LEGACY')),
+                    route_epoch INTEGER NOT NULL CHECK (route_epoch >= 0)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_contract_review_hub_pending
+                ON contract_review_routes(route, route_epoch, message_id)
+            """)
             init_review_projection_schema(conn)
             self._backfill_intake_receipt_projections(conn)
 
@@ -281,6 +303,10 @@ class ContractReviewCommandStore:
             rows = conn.execute("""
                 SELECT * FROM contract_review_commands
                 WHERE host_id = ? AND branch = 'intake' AND receipt IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM contract_review_routes AS r
+                        WHERE r.message_id = contract_review_commands.message_id AND r.route = 'HUB'
+                    )
                     AND sequence > ? AND sequence <= ?
                 ORDER BY sequence LIMIT 16
             """, (host_id, after, through)).fetchall()
@@ -558,30 +584,63 @@ class ContractReviewCommandStore:
         message: dict[str, Any],
         target: dict[str, Any],
     ) -> ContractReviewCommand:
+        with self._transaction() as conn:
+            return self._submit_in_transaction(
+                conn, host_id, actor_id, session_id, submission_key, branch, message, target,
+                route="LEGACY", route_epoch=0,
+            )
+
+    def _submit_in_transaction(
+        self,
+        conn: sqlite3.Connection,
+        host_id: str,
+        actor_id: str,
+        session_id: str,
+        submission_key: str,
+        branch: str,
+        message: dict[str, Any],
+        target: dict[str, Any],
+        *,
+        route: str,
+        route_epoch: int,
+    ) -> ContractReviewCommand:
+        """Submit and fix route ownership in the caller's immediate transaction."""
         scope = (host_id, actor_id, session_id, submission_key)
         if not all(isinstance(value, str) and value for value in scope):
             raise ValueError("Host, actor, session and submission key are required")
+        if route not in ("HUB", "LEGACY") or type(route_epoch) is not int or route_epoch < 0:
+            raise ValueError("Invalid contract review route")
         message_json, target_json = _json(message), _json(target)
         immutable = (branch, message_json, target_json)
-        with self._transaction() as conn:
-            row = conn.execute("""
-                SELECT * FROM contract_review_commands
-                WHERE host_id = ? AND actor_id = ? AND session_id = ? AND submission_key = ?
-            """, scope).fetchone()
-            if row is not None:
-                if immutable != (row["branch"], row["message"], row["target"]):
-                    raise SubmissionConflict("Submission key already binds different input")
-                return _record(row)
-            if branch not in ("intake", "supplement"):
-                raise ValueError("Unsupported contract review branch")
-            digest = hashlib.sha256(_json(immutable).encode("utf-8")).hexdigest()
-            cursor = conn.execute("""
-                INSERT INTO contract_review_commands (
-                    message_id, host_id, actor_id, session_id, submission_key,
-                    branch, message, target, input_digest
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (uuid.uuid4().hex, *scope, *immutable, digest))
-            return self._read_sequence(conn, cursor.lastrowid)
+        row = conn.execute("""
+            SELECT * FROM contract_review_commands
+            WHERE host_id = ? AND actor_id = ? AND session_id = ? AND submission_key = ?
+        """, scope).fetchone()
+        if row is not None:
+            owned = conn.execute(
+                "SELECT route FROM contract_review_routes WHERE message_id = ?", (row["message_id"],),
+            ).fetchone()
+            old_route = owned["route"] if owned is not None else "LEGACY"
+            if old_route != route:
+                raise RouteConflict("Submission key belongs to a different review route")
+            if immutable != (row["branch"], row["message"], row["target"]):
+                raise SubmissionConflict("Submission key already binds different input")
+            return _record(row)
+        if branch not in ("intake", "supplement"):
+            raise ValueError("Unsupported contract review branch")
+        digest = hashlib.sha256(_json(immutable).encode("utf-8")).hexdigest()
+        message_id = uuid.uuid4().hex
+        cursor = conn.execute("""
+            INSERT INTO contract_review_commands (
+                message_id, host_id, actor_id, session_id, submission_key,
+                branch, message, target, input_digest
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (message_id, *scope, *immutable, digest))
+        conn.execute(
+            "INSERT INTO contract_review_routes (message_id, route, route_epoch) VALUES (?, ?, ?)",
+            (message_id, route, route_epoch),
+        )
+        return self._read_sequence(conn, cursor.lastrowid)
 
     @staticmethod
     def _read_sequence(conn: sqlite3.Connection, sequence: int) -> ContractReviewCommand:
@@ -602,6 +661,10 @@ class ContractReviewCommandStore:
                 SELECT sequence FROM contract_review_commands
                 WHERE receipt IS NULL AND (lease_until IS NULL OR lease_until <= ?)
                     AND (? IS NULL OR branch = ?)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM contract_review_routes AS r
+                        WHERE r.message_id = contract_review_commands.message_id AND r.route = 'HUB'
+                    )
                 ORDER BY sequence LIMIT 1
             """, (now, branch, branch)).fetchone()
             if row is None:
@@ -612,6 +675,89 @@ class ContractReviewCommandStore:
                 WHERE sequence = ?
             """, (uuid.uuid4().hex, until, sequence))
             return self._read_sequence(conn, sequence)
+
+    def claim_hub(
+        self, host_id: str, *, now: float, lease_seconds: float = 60,
+    ) -> ContractReviewCommand | None:
+        """Lease HUB work from every epoch, independently of the current configuration."""
+        until = now + lease_seconds
+        if not host_id or not math.isfinite(now) or not math.isfinite(until) or until <= now:
+            raise ValueError("A host and a finite positive lease are required")
+        with self._transaction() as conn:
+            row = conn.execute("""
+                SELECT c.sequence FROM contract_review_commands AS c
+                JOIN contract_review_routes AS r ON r.message_id = c.message_id
+                WHERE c.host_id = ? AND c.branch = 'intake' AND c.receipt IS NULL
+                    AND r.route = 'HUB' AND (c.lease_until IS NULL OR c.lease_until <= ?)
+                ORDER BY c.sequence LIMIT 1
+            """, (host_id, now)).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "UPDATE contract_review_commands SET lease_token = ?, lease_until = ? WHERE sequence = ?",
+                (uuid.uuid4().hex, until, row["sequence"]),
+            )
+            return self._read_sequence(conn, row["sequence"])
+
+    def read_hub_completed(self, host_id: str, *, limit: int = 16) -> list[ContractReviewCommand]:
+        """Read completed HUB intakes for idempotent projection recovery."""
+        with self._transaction() as conn:
+            rows = conn.execute("""
+                SELECT c.* FROM contract_review_commands AS c
+                JOIN contract_review_routes AS r ON r.message_id = c.message_id
+                WHERE c.host_id = ? AND c.branch = 'intake' AND c.receipt IS NOT NULL AND r.route = 'HUB'
+                ORDER BY c.sequence LIMIT ?
+            """, (host_id, limit)).fetchall()
+            return [_record(row) for row in rows]
+
+    @staticmethod
+    def route_of(path: Path, message_id: str) -> tuple[str, int] | None:
+        """Return immutable ownership without creating a queue during a read."""
+        if not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
+            row = conn.execute(
+                "SELECT route, route_epoch FROM contract_review_routes WHERE message_id = ?", (message_id,),
+            ).fetchone()
+            if row is None:
+                return ("LEGACY", 0)
+            return str(row[0]), int(row[1])
+
+    @classmethod
+    def bind_hub_task(
+        cls, path: Path, message_id: str, *, task_id: str, context_id: str, route_epoch: int,
+    ) -> None:
+        """Persist Hub identities without changing the immutable intake input."""
+        with cls(path)._transaction() as conn:
+            row = conn.execute(
+                "SELECT c.target, r.route, r.route_epoch FROM contract_review_commands c "
+                "JOIN contract_review_routes r USING(message_id) WHERE c.message_id = ?", (message_id,),
+            ).fetchone()
+            if row is None or row["route"] != "HUB" or int(row["route_epoch"]) != route_epoch:
+                raise RouteConflict("Cannot bind a task to a different route or epoch")
+            target = json.loads(row["target"])
+            route = target["routeEpoch"]
+            existing = (route.get("hubTaskId"), route.get("hubContextId"))
+            if existing not in ((None, None), (task_id, context_id)):
+                raise RouteConflict("Hub task identity conflicts with the durable binding")
+            route["hubTaskId"] = task_id
+            route["hubContextId"] = context_id
+            conn.execute(
+                "UPDATE contract_review_commands SET target = ? WHERE message_id = ?",
+                (json.dumps(target, ensure_ascii=False, sort_keys=True), message_id),
+            )
+
+    def release(self, message_id: str, lease_token: str, *, now: float) -> bool:
+        """Return a leased command to pending without manufacturing a receipt."""
+        if not math.isfinite(now):
+            raise ValueError("Release time must be finite")
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE contract_review_commands SET lease_token = NULL, lease_until = NULL "
+                "WHERE message_id = ? AND receipt IS NULL AND lease_token = ? AND lease_until > ?",
+                (message_id, lease_token, now),
+            )
+            return cursor.rowcount == 1
 
     def complete(
         self, message_id: str, lease_token: str, receipt: dict[str, Any], *, now: float,

@@ -107,6 +107,10 @@ class NativeIntakeRunner:
                 SELECT sequence FROM contract_review_commands
                 WHERE host_id = ? AND branch = 'intake' AND receipt IS NULL
                     AND (lease_until IS NULL OR lease_until <= ?)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM contract_review_routes AS r
+                        WHERE r.message_id = contract_review_commands.message_id AND r.route = 'HUB'
+                    )
                 ORDER BY sequence LIMIT 1
             """, (host_id, now)).fetchone()
             if row is None:
